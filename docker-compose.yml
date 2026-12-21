@@ -1,7 +1,26 @@
+x-logs: &logs
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+
 x-engram: &engram
   build: .
   image: engram-equipo:local
   restart: unless-stopped
+  # /health mira engram serve de verdad; si este muere, la pasarela sale y `restart` levanta el contenedor
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+  # En reposo cada instancia usa unos 26 MiB; estos topes dejan margen amplio y frenan un bucle que consuma todo
+  mem_limit: 256m
+  cpus: 0.5
+  logging: *logs
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 services:
   dev:
@@ -18,9 +37,14 @@ services:
     volumes: ["corp-data:/data"]
 
   caddy:
-    image: caddy:2
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     restart: unless-stopped
-    depends_on: [dev, corp]
+    depends_on:
+      dev: {condition: service_healthy}
+      corp: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *logs
     environment:
       DEV_ADDRESS: ${DEV_ADDRESS:-https://localhost:8443}
       CORP_ADDRESS: ${CORP_ADDRESS:-https://localhost:8444}

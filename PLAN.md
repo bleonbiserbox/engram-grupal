@@ -212,6 +212,25 @@ docker compose cp dev:/data/respaldo-$(date +%F).db ./
 
 (igual con `corp`).
 
+### Producción: lo que ya trae el compose y lo que falta decidir
+
+- `healthcheck` en `dev` y `corp` contra `/health`, que comprueba `engram serve` (503 si no responde). Si
+  `engram serve` muere, la pasarela sale y `restart: unless-stopped` levanta el contenedor. Caddy espera a que
+  ambos estén `healthy`. Se probó: matar `engram serve` dentro del contenedor lo reinició en menos de 25 s.
+- Límites de 256 MiB y 0,5 CPU por instancia (en reposo usan unos 26 MiB; **sin medir bajo carga**), logs
+  `json-file` de 10 MB x 3, disco de solo lectura con `/tmp` en tmpfs, `cap_drop: [ALL]` y `no-new-privileges`.
+- Imágenes base fijadas por digest; Dependabot propone las actualizaciones (`.github/dependabot.yml`).
+- **Exposición, sin decidir** (Claude se conecta desde la infraestructura de Anthropic: la corporativa debe ser
+  alcanzable desde internet por 443):
+
+  | Opción | A favor | En contra |
+  |---|---|---|
+  | Cloudflare Tunnel (`cloudflared`) | Sin puertos de entrada; oculta la IP; cumple 443 | Depende de Cloudflare; si el túnel cae el servicio cae sin aviso |
+  | Abrir 80 y 443 con Caddy | Sin intermediarios; es lo que trae este compose | Docker publica por encima de `ufw`: filtrar en `DOCKER-USER` o en el cortafuegos del proveedor |
+
+- **Monitoreo externo, sin decidir:** vigilar el endpoint público `/health` desde fuera del servidor y alertar
+  si no responde (por ejemplo, healthchecks.io o UptimeRobot). Docker solo ve desde dentro.
+
 ## Pruebas
 
 ```bash
