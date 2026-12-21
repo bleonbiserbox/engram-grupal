@@ -78,6 +78,7 @@ def main():
                 app.close()
     check_limits(root)
     check_keys(root)
+    check_search(root)
     print("OK")
 
 
@@ -115,6 +116,32 @@ def check_limits(root):
             httpd.shutdown()
             httpd.server_close()
             app.close()
+
+
+def check_search(root):
+    """Relevancia con varios proyectos y plurales en español (#15)."""
+    data = root / "busq"
+    app, httpd, base = start(data)
+    try:
+        boss = server.add_key(data, "jefe", "admin")
+        ana = server.add_key(data, "ana", "read", ["a", "b"])
+        weak = [("Nota %d" % i, "menciona una factura de pasada %d" % i) for i in range(6)]
+        for title, content in [("Resolución", "factura factura factura electrónica DIAN")]:
+            assert request(base, "/api/observations", boss, {"title": title, "content": content, "project": "b"})[0] == 201
+        for title, content in weak:  # más recientes (id mayor) pero menos relevantes
+            assert request(base, "/api/observations", boss, {"title": title, "content": content, "project": "a"})[0] == 201
+        assert request(base, "/api/observations", boss, {"title": "Otro área", "content": "factura factura factura secreta", "project": "c"})[0] == 201
+        status, found = request(base, "/api/search?q=factura&limit=3", ana)
+        assert status == 200 and found[0]["title"] == "Resolución", [m["title"] for m in found]
+        assert len(found) == 3 and all(m["project"] in ("a", "b") for m in found), "nada fuera del alcance"
+        status, found = request(base, "/api/search?q=facturas&limit=3", ana)
+        assert status == 200 and found and found[0]["title"] == "Resolución", "el plural encuentra el singular"
+        assert all(m["project"] != "c" for m in request(base, "/api/search?q=facturas", ana)[1])
+        assert request(base, "/api/search?q=inexistentes", ana) == (200, [])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.close()
 
 
 def check_keys(root):
