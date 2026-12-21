@@ -37,9 +37,11 @@ Requisitos: Docker en Windows o Linux.
 ```bash
 docker compose up -d --build
 
-# una clave por persona (se muestra una sola vez); rol: read, write o admin
-docker compose exec dev  python server.py key --data /data add ana write
-docker compose exec corp python server.py key --data /data add marta read
+# una clave por persona (se muestra una sola vez); rol: read, write, contribuir o admin
+# --projects limita a qué proyectos llega (obligatorio salvo en admin; '*' = todos)
+docker compose exec dev  python server.py key --data /data add ana write --projects api,catalogo
+docker compose exec corp python server.py key --data /data add marta read --projects contabilidad
+docker compose exec corp python server.py key --data /data add pablo contribuir --projects rrhh
 docker compose exec dev  python server.py key --data /data add jefe admin
 docker compose exec dev  python server.py key --data /data list
 docker compose exec dev  python server.py key --data /data revoke ana
@@ -58,6 +60,23 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
 | `write` | + mem_save, mem_update, mem_pin, mem_unpin, mem_save_prompt, mem_session_start, mem_session_end, mem_session_summary, mem_session_finalize, mem_capture_passive, mem_review, mem_judge, mem_judge_many, mem_compare | 23 |
 | `admin` | + mem_delete, mem_consolidate, mem_merge_projects, mem_doctor | 27 |
 
+- Rol `contribuir` (personas no técnicas): solo `mem_search`, `mem_context`, `mem_get_observation`,
+  `mem_save` y `mem_update` de lo propio.
+- **Proyectos por clave:** una clave con `--projects` solo lee, escribe y ve en el dashboard esos proyectos
+  (sin proyecto, busca solo en los suyos; un id de otro proyecto responde 404). A las claves acotadas no se
+  les ofrecen `mem_list_projects`, `mem_judge`, `mem_judge_many`, `mem_review`, `mem_doctor` ni
+  `mem_merge_projects`, porque no se pueden limitar a un proyecto. Las claves creadas antes de esta
+  función no tienen lista y siguen viendo todo.
+- Solo `admin` edita memorias ajenas con `mem_update`; el resto, solo las suyas (guardar con el mismo
+  `--tema` sobre una memoria ajena sigue pudiendo sobrescribirla).
+- **Filtro de secretos:** `mem_save` y los campos de texto de las demás herramientas rechazan (422) claves
+  privadas, tokens de AWS, GitHub, Slack, Google y JWT, `password=...`, cadenas de conexión con contraseña,
+  tarjetas (Luhn) y cédula o NIT. Es un filtro de patrones, no una garantía.
+- **Auditoría:** `<datos>/audit.jsonl` anota fecha, persona, rol, herramienta, proyecto, ids y resultado de
+  cada llamada, y una copia previa de lo que se edita o borra. No copia el contenido nuevo.
+- `serve --deny a,b` quita herramientas de toda la instancia. La corporativa arranca sin
+  `mem_search_prompts`, `mem_save_prompt` ni `mem_capture_passive`, para que los prompts de las personas no
+  queden guardados.
 - `mem_search`, `mem_context`, `mem_get_observation` y `mem_save` los implementa la pasarela (muestran y
   registran el **autor**; su esquema es el del equipo, más corto que el de engram).
 - Las otras 23 las ejecuta el `engram mcp` oficial (`bridge.py`), con la misma base que `engram serve`.
@@ -175,7 +194,9 @@ docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 ## Límites conocidos
 
 - El contenido puede ser falso aunque pase la validación: solo se controla quién escribe y con qué forma.
-- Dentro de una instancia, toda clave lee todos los proyectos.
+- Una clave sin `--projects` (o con `*`) lee todos los proyectos de su instancia.
+- No hay límite de peticiones por clave, cifrado de respaldos, OAuth para Claude Team/Enterprise ni
+  cola de aprobación; ver la auditoría externa (`AUDITORIA-engram-grupal.md`).
 - Una clave `write` puede reescribir memorias ajenas con `mem_update`, y una `admin` borrar o fusionar
   proyectos. Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
 - Sin límite de intentos ni registro de auditoría de lecturas ni de quién borró.

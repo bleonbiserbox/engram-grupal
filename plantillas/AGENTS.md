@@ -62,6 +62,7 @@ Son 27. La clave limita cuáles se ven y se pueden ejecutar; las demás responde
 
 | Rol | Herramientas | Total |
 |---|---|---|
+| `contribuir` | `mem_search`, `mem_context`, `mem_get_observation`, `mem_save` y `mem_update` (solo de lo propio) | 5 |
 | `read` | `mem_search`, `mem_context`, `mem_get_observation`, `mem_timeline`, `mem_stats`, `mem_list_projects`, `mem_search_prompts`, `mem_suggest_topic_key`, `mem_current_project` | 9 |
 | `write` (añade) | `mem_save`, `mem_update`, `mem_pin`, `mem_unpin`, `mem_save_prompt`, `mem_session_start`, `mem_session_end`, `mem_session_summary`, `mem_session_finalize`, `mem_capture_passive`, `mem_review`, `mem_judge`, `mem_judge_many`, `mem_compare` | 23 |
 | `admin` (añade) | `mem_delete`, `mem_consolidate`, `mem_merge_projects`, `mem_doctor` | 27 |
@@ -145,7 +146,7 @@ minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` has
 - **No actuar sin confirmación humana** en estas acciones, aunque la clave lo permita:
   - `mem_delete` (y mucho menos con `hard_delete=true`, que no se puede deshacer);
   - `mem_consolidate`, `mem_merge_projects`;
-  - `mem_update` sobre una memoria que escribió otra persona;
+  - `mem_update` sobre una memoria que escribió otra persona (solo `admin` puede);
   - `mem_judge`, `mem_judge_many`, `mem_compare` cuando el veredicto cambie la relación entre dos
     decisiones del equipo.
   Muestra a la persona qué se va a cambiar (ids y proyecto) y espera su respuesta.
@@ -173,8 +174,11 @@ minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` has
 - **Una clave `write` puede reescribir memorias ajenas** con `mem_update`, y una `admin` puede borrar o
   fusionar proyectos. No hay deshacer. El borrado normal es lógico (la memoria deja de aparecer, pero
   sigue en la base y solo quien administre el servidor puede recuperarla); `hard_delete` la elimina del todo.
-- **Dentro de cada instancia, cualquier clave lee todos los proyectos.** No uses la memoria para
+- **Una clave puede estar limitada a ciertos proyectos.** Si pides otro responde 403 o «no existe la
+  memoria». Una clave sin límite lee todos los proyectos de la instancia: no uses la memoria para
   información que solo deba ver una parte del equipo.
+- **El servidor rechaza (422) lo que parece un secreto o un dato sensible** (claves, tokens, contraseñas,
+  tarjetas, cédulas). Si pasa, no lo reformules para esquivarlo: quítalo.
 - **La búsqueda es literal.** Exige todas las palabras, no reconoce plurales ni derivados («aprobar» no
   encuentra «aprueba», «factura» no encuentra «facturación»). Las tildes sí son indiferentes. Si una
   búsqueda larga no devuelve nada, prueba con una o dos palabras sueltas.

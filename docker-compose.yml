@@ -11,7 +11,8 @@ services:
 
   corp:
     <<: *engram
-    command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "8000", "--default-project", "administracion", "--mcp", "--dashboard"]
+    command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "8000", "--default-project", "administracion", "--mcp", "--dashboard",
+              "--deny", "mem_search_prompts,mem_save_prompt,mem_capture_passive"]
     volumes: ["corp-data:/data"]
 
   caddy:

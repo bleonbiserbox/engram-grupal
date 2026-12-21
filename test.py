@@ -47,7 +47,7 @@ def main():
         root = Path(tmp)
         running = []
         try:
-            dev = start(root / "dev")
+            dev = start(root / "dev", deny=("mem_save_prompt", "mem_search_prompts", "mem_capture_passive"))
             corp = start(root / "corp", default_project="administracion", mcp=True, dashboard=True)
             running = [dev, corp]
             check(root, dev[2], corp[2])
@@ -137,7 +137,8 @@ def check(root, dev, corp):
     oid = saved["result"]["id"]
     assert status == 200 and saved["result"]["author"] == "jefe", saved
     assert tool(admin, "mem_pin", id=oid)[1]["is_error"] is False
-    updated = tool(admin, "mem_update", id=oid, expected_project="administracion", title="Puente editado")[1]
+    assert tool(admin, "mem_update", id=oid, expected_project="administracion", title="Ajeno")[0] == 403, "write no edita lo ajeno"
+    updated = tool(boss, "mem_update", id=oid, expected_project="administracion", title="Puente editado")[1]
     assert updated["is_error"] is False, updated
     assert request(corp, f"/api/observations/{oid}", viewer)[1]["title"] == "Puente editado"
     assert "administracion" in str(tool(viewer, "mem_list_projects")[1]["result"])
@@ -161,6 +162,45 @@ def check(root, dev, corp):
     assert all(m["id"] != oid for m in request(corp, "/api/search?q=Puente", viewer)[1]), "borrada no aparece"
     status, listed = rpc("tools/call", {"name": "mem_pin", "arguments": {"id": oid}}, key=viewer)
     assert listed["result"]["isError"] is True and "no permite" in listed["result"]["content"][0]["text"]
+
+    # acceso por proyecto, rol contribuir, filtro de secretos y auditoría
+    contab = server.add_key(root / "corp", "carla", "write", ["contabilidad"])
+    rrhh = server.add_key(root / "corp", "rosa", "write", ["rrhh"])
+    contribuye = server.add_key(root / "corp", "pablo", "contribuir", ["rrhh"])
+    status, seeded = request(corp, "/api/observations", rrhh, {"title": "Sueldos", "content": "Escala salarial interna.", "project": "rrhh"})
+    assert status == 201, seeded
+    rid = seeded["id"]
+    assert request(corp, "/api/observations", contab, {"title": "Cierre", "content": "Cierra el 25.", "project": "contabilidad"})[0] == 201
+    assert request(corp, "/api/observations", contab, {"title": "x", "content": "y", "project": "rrhh"})[0] == 403
+    assert request(corp, "/api/search?q=salarial", contab)[1] == [], "búsqueda sin proyecto: solo los suyos"
+    assert request(corp, "/api/search?q=salarial&project=rrhh", contab)[0] == 403
+    assert request(corp, f"/api/observations/{rid}", contab)[0] == 404
+    assert [m["project"] for m in request(corp, "/api/recent", contab)[1]] == ["contabilidad"]
+    assert request(corp, "/api/stats", contab)[1]["projects"] == ["contabilidad"]
+    assert tool(contab, "mem_timeline", observation_id=rid, project="contabilidad")[0] == 404
+    assert tool(contab, "mem_pin", id=rid)[0] == 404
+    assert tool(contab, "mem_list_projects")[0] == 403, "listado global no se ofrece a claves acotadas"
+    assert "mem_list_projects" not in {t["name"] for t in request(corp, "/api/tools", contab)[1]}
+    assert tool(contab, "mem_stats", project="rrhh")[0] == 403
+    assert {t["name"] for t in request(corp, "/api/tools", contribuye)[1]} == {
+        "mem_search", "mem_context", "mem_get_observation", "mem_save", "mem_update"}
+    assert tool(contribuye, "mem_pin", id=rid)[0] == 403
+    assert tool(contribuye, "mem_update", id=rid, expected_project="rrhh", title="Pisado")[0] == 403, "solo lo propio"
+    mine = tool(contribuye, "mem_save", title="Nota de Pablo", content="Reunión el lunes.", project="rrhh")[1]["result"]["id"]
+    assert tool(contribuye, "mem_update", id=mine, expected_project="rrhh", title="Nota editada")[1]["is_error"] is False
+    for secret in ("-----BEGIN RSA PRIVATE KEY-----\nabc", "AKIAABCDEFGHIJKLMNOP", "password = hunter2hunter2",
+                   "postgres://admin:s3creta@db/prod", "tarjeta 4111 1111 1111 1111", "cédula 1.234.567.890"):
+        status, body = request(corp, "/api/observations", rrhh, {"title": "t", "content": secret, "project": "rrhh"})
+        assert status == 422, (secret, status, body)
+    assert tool(boss, "mem_save", title="t", content="la clave está en el gestor de secretos", project="rrhh")[0] == 200
+    assert tool(boss, "mem_session_summary", content="-----BEGIN PRIVATE KEY-----", project="rrhh")[0] == 422
+    audit = [json.loads(l) for l in (root / "corp" / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(a["user"] == "carla" and a["tool"] == "mem_pin" and a["outcome"].startswith("rechazada") for a in audit)
+    changed = [a for a in audit if a["tool"] == "mem_update" and a["user"] == "pablo" and a["outcome"] == "ok"]
+    assert changed and changed[0]["before"]["title"] == "Nota de Pablo", "guarda copia previa"
+    assert all("content" not in a for a in audit), "el registro no copia contenido nuevo"
+    status, _ = request(dev, "/api/tools/mem_save_prompt", writer, {"content": "hola"})
+    assert status == 403, "prompts bloqueados en esta instancia (--deny)"
 
     # las dos bases están separadas
     assert request(corp, "/api/search?q=token", admin) == (200, [])
@@ -191,3 +231,4 @@ def check(root, dev, corp):
 
 if __name__ == "__main__":
     main()
+

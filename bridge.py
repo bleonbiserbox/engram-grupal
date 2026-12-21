@@ -24,8 +24,17 @@ def level(name):
     return "read" if name in READ else "write" if name in WRITE else "admin"
 
 
+# Rol mínimo para personas no técnicas: buscar, leer, guardar y corregir lo propio.
+CONTRIBUIR = {"mem_search", "mem_context", "mem_get_observation", "mem_save", "mem_update"}
+ROLES = ("read", "write", "admin", "contribuir")
+
+
 def allowed(role, name):
-    return name in KNOWN and RANK.get(role, -1) >= RANK[level(name)]
+    if name not in KNOWN:
+        return False
+    if role == "contribuir":
+        return name in CONTRIBUIR
+    return RANK.get(role, -1) >= RANK[level(name)]
 
 
 def clean_schema(tool):

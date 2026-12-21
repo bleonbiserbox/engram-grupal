@@ -16,6 +16,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,9 +25,52 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-from bridge import KNOWN, LOCAL_ONLY, Bridge, allowed
+from bridge import KNOWN, LOCAL_ONLY, ROLES, Bridge, allowed
 
 SESSION_TOOLS = {"mem_capture_passive", "mem_save_prompt"}
+# Herramientas que no se pueden acotar a unos proyectos (ids opacos, listados globales, diagnóstico)
+UNSCOPABLE = {"mem_list_projects", "mem_judge", "mem_judge_many", "mem_review", "mem_doctor", "mem_merge_projects"}
+OBSERVATION_TOOLS = {"mem_update", "mem_pin", "mem_unpin", "mem_delete", "mem_timeline", "mem_compare"}
+OBSERVATION_ARGS = ("id", "observation_id", "memory_id_a", "memory_id_b")  # `id` es de observación en estas herramientas
+# Estas ya resuelven el proyecto por sí mismas (o por el id), no hace falta mirar el de la instancia
+OWN_SCOPE = OBSERVATION_TOOLS | {"mem_session_start", "mem_search", "mem_context", "mem_get_observation", "mem_save"}
+TEXT_ARGS = ("title", "content", "new_title", "new_content", "summary", "reasoning")
+
+# Patrones de secretos y datos sensibles que no deben entrar en una memoria que lee todo el equipo.
+SECRETS = (
+    ("clave privada", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("clave de AWS", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("token de GitHub", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b")),
+    ("token de Slack", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("clave de API de Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    ("contraseña o secreto asignado", re.compile(
+        r"(?i)\b(?:password|passwd|pwd|contraseña|secret|api[_-]?key|token)\b[\"']?\s*[:=]\s*[\"']?[^\s\"']{8,}")),
+    ("cadena de conexión con contraseña", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@")),
+    ("cédula o NIT", re.compile(r"(?i)\b(?:c[eé]dula|nit|c\.c\.?)\b\W{0,3}\d[\d.\-]{5,}")),
+)
+
+
+def luhn(digits):
+    total = 0
+    for index, digit in enumerate(reversed(digits)):
+        number = int(digit)
+        if index % 2:
+            number = number * 2 - 9 if number > 4 else number * 2
+        total += number
+    return total % 10 == 0
+
+
+def find_secret(text):
+    """Devuelve el nombre de lo que parece un secreto o dato sensible, o None."""
+    for name, pattern in SECRETS:
+        if pattern.search(text):
+            return name
+    for match in re.finditer(r"\b\d(?:[ -]?\d){12,18}\b", text):
+        digits = re.sub(r"\D", "", match.group())
+        if 13 <= len(digits) <= 19 and luhn(digits):
+            return "número de tarjeta"
+    return None
 
 HERE = Path(__file__).resolve().parent
 TYPES = ("decision", "architecture", "bugfix", "pattern", "config", "discovery", "learning", "manual")
@@ -65,14 +109,18 @@ def save_keys(data, keys):
     os.replace(tmp, data / "keys.json")
 
 
-def add_key(data, name, role):
-    if not NAME.fullmatch(name) or role not in ("read", "write", "admin"):
-        raise ValueError("nombre: a-z 0-9 _ - ; rol: read, write o admin")
+def add_key(data, name, role, projects=None):
+    """`projects`: lista de proyectos permitidos, o None / ["*"] para todos."""
+    projects = ["*"] if not projects else list(projects)
+    if not NAME.fullmatch(name) or role not in ROLES:
+        raise ValueError("nombre: a-z 0-9 _ - ; rol: " + ", ".join(ROLES))
+    if projects != ["*"] and not all(NAME.fullmatch(p) for p in projects):
+        raise ValueError("proyectos: a-z 0-9 _ - separados por comas, o * para todos")
     keys = load_keys(data)
     if name in keys:
         raise ValueError(f"ya existe la clave de {name}; revócala primero")
     key = secrets.token_urlsafe(32)
-    keys[name] = {"hash": digest(key), "role": role}
+    keys[name] = {"hash": digest(key), "role": role, "projects": projects}
     save_keys(data, keys)
     return key
 
@@ -164,8 +212,10 @@ def scope_params(project, limit):
 
 
 class App:
-    def __init__(self, data, default_project="general", mcp=False, dashboard=False):
+    def __init__(self, data, default_project="general", mcp=False, dashboard=False, deny=()):
         self.data = Path(data).resolve()
+        self.deny = set(deny)  # herramientas que esta instancia no ofrece a nadie
+        self.audit_lock = threading.Lock()
         self.default_project = default_project
         self.mcp = mcp
         self.dashboard = dashboard
@@ -195,6 +245,41 @@ class App:
                     return name, entry["role"]
         raise ApiError(401, "clave inválida o ausente")
 
+    def permits(self, role, name):
+        return allowed(role, name) and name not in self.deny
+
+    def scope(self, user):
+        """Proyectos que puede ver la clave; None = todos."""
+        projects = (load_keys(self.data).get(user) or {}).get("projects") or ["*"]
+        return None if "*" in projects else set(projects)
+
+    def check_project(self, user, project):
+        scope = self.scope(user)
+        if scope is not None and project not in scope:
+            raise ApiError(403, f"tu clave no tiene acceso al proyecto {project}")
+
+    def check_observation(self, user, ident):
+        """Una clave acotada no distingue «no existe» de «es de otro proyecto»."""
+        if self.scope(user) is not None:
+            self.check_visible(user, self.get(ident))
+
+    def check_visible(self, user, memory):
+        scope = self.scope(user)
+        if scope is not None and memory["project"] not in scope:
+            raise ApiError(404, f"no existe la memoria #{memory['id']}")
+
+    def audit(self, user, role, name, args, outcome, before=None):
+        """Registro de solo anexado: quién hizo qué. No guarda el contenido nuevo, solo ids y proyecto."""
+        ids = [args.get(k) for k in OBSERVATION_ARGS if isinstance(args.get(k), int)]
+        ids += [i for i in (args.get("ids_to_delete") or []) + (args.get("ids") or []) if isinstance(i, int)]
+        line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "user": user, "role": role,
+                "tool": name, "project": args.get("project") or args.get("expected_project"),
+                "ids": ids, "outcome": outcome}
+        if before:
+            line["before"] = before  # copia previa de lo que se edita o borra
+        with self.audit_lock, open(self.data / "audit.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+
     def _list(self, path, params):
         try:
             return [public(o) for o in self.engram.call("GET", path, params) or []]
@@ -203,30 +288,50 @@ class App:
                 return []
             raise
 
-    def search(self, query, project=None, limit=None):
+    def _scoped(self, user, project, limit, fetch):
+        """Sin proyecto, una clave acotada consulta solo los suyos y junta los resultados."""
+        scope = self.scope(user)
+        if project:
+            self.check_project(user, project)
+        if project or scope is None:
+            return fetch(project)
+        merged = [m for p in sorted(scope) for m in fetch(p)]
+        merged.sort(key=lambda m: m["id"] or 0, reverse=True)
+        return merged[:scope_params(None, limit)["limit"]]
+
+    def search(self, user, query, project=None, limit=None):
         if not isinstance(query, str) or not query.strip():
             raise ApiError(400, "falta el texto a buscar")
-        return self._list("/search", dict(scope_params(project, limit), q=query))
+        return self._scoped(user, project, limit,
+                            lambda p: self._list("/search", dict(scope_params(p, limit), q=query)))
 
-    def recent(self, project=None, limit=None):
-        return self._list("/observations/recent", scope_params(project, limit))
+    def recent(self, user, project=None, limit=None):
+        return self._scoped(user, project, limit,
+                            lambda p: self._list("/observations/recent", scope_params(p, limit)))
 
-    def get(self, ident):
+    def get(self, ident, user=None):
         if not str(ident).isdigit():
             raise ApiError(400, "id inválido")
         try:
-            return public(self.engram.call("GET", f"/observations/{int(ident)}"), preview=False)
+            memory = public(self.engram.call("GET", f"/observations/{int(ident)}"), preview=False)
         except ApiError as error:
             if error.status == 404:
                 raise ApiError(404, f"no existe la memoria #{int(ident)}") from None
             raise
+        if user is not None:
+            self.check_visible(user, memory)
+        return memory
 
-    def stats(self):
-        return self.engram.call("GET", "/stats", {"all_projects": "true"})
+    def stats(self, user):
+        stats = self.engram.call("GET", "/stats", {"all_projects": "true"})
+        scope = self.scope(user)
+        if scope is None:
+            return stats
+        return {"projects": [p for p in stats.get("projects") or [] if p in scope]}
 
     def save(self, user, role, args):
-        if not allowed(role, "mem_save"):
-            raise ApiError(403, "tu clave es de solo lectura")
+        if not self.permits(role, "mem_save"):
+            raise ApiError(403, "tu clave no permite guardar")
         title, content = args.get("title"), args.get("content")
         kind = args.get("type") or "manual"
         project = args.get("project") or self.default_project
@@ -241,6 +346,8 @@ class App:
             raise ApiError(400, "proyecto inválido (a-z 0-9 _ -)")
         if not isinstance(topic, str) or len(topic) > 120:
             raise ApiError(400, "topic_key inválido")
+        self.check_project(user, project)
+        self.reject_secrets(title, content)
         session = self.session(user, project)
         # El autor lo pone el servidor según la clave; el cliente no puede elegirlo.
         result = self.engram.call("POST", "/observations", body={
@@ -252,7 +359,13 @@ class App:
 
     # --- MCP (Streamable HTTP sin estado) ---
 
-    def tools(self, role):
+    def reject_secrets(self, *texts):
+        for text in texts:
+            found = isinstance(text, str) and find_secret(text)
+            if found:
+                raise ApiError(422, f"no se guardó: el texto parece contener {found}. Quítalo y vuelve a intentar")
+
+    def tools(self, user, role):
         def tool(name, description, properties, required=()):
             return {"name": name, "description": description, "inputSchema": {
                 "type": "object", "properties": properties, "required": list(required)}}
@@ -279,16 +392,56 @@ class App:
             start["inputSchema"]["properties"]["project"] = {
                 "type": "string", "description": "Proyecto de la sesión (por defecto, el de la instancia)"}
             catalog["mem_session_start"] = start
-        return [catalog[name] for name in sorted(catalog) if allowed(role, name)]
+        scoped = self.scope(user) is not None
+        return [catalog[name] for name in sorted(catalog)
+                if self.permits(role, name) and not (scoped and name in UNSCOPABLE)]
 
     def call_tool(self, user, role, name, args):
-        """Ejecuta una herramienta. Devuelve (texto, falló). Error de permisos o de datos: ApiError."""
-        if not allowed(role, name):
-            raise ApiError(403, f"tu clave ({role}) no permite {name}")
+        """Ejecuta una herramienta y la deja en el registro. Devuelve (texto, falló). Error de permisos o datos: ApiError."""
+        before = None
+        try:
+            if not self.permits(role, name):
+                raise ApiError(403, f"tu clave ({role}) no permite {name}")
+            before = self.guard(user, role, name, args)
+            output = self.run_tool(user, role, name, args)
+        except ApiError as error:
+            self.audit(user, role, name, args, f"rechazada {error.status}")
+            raise
+        self.audit(user, role, name, args, "error" if output[1] else "ok", before)
+        return output
+
+    def guard(self, user, role, name, args):
+        """Comprueba proyecto, propiedad y contenido antes de ejecutar. Devuelve la copia previa si se edita o borra."""
+        scope = self.scope(user)
+        if scope is not None and name in UNSCOPABLE:
+            raise ApiError(403, f"{name} no está disponible con una clave limitada a proyectos")
+        for field in TEXT_ARGS:
+            self.reject_secrets(args.get(field))
+        if scope is not None:
+            for field in ("project", "expected_project"):
+                if args.get(field):
+                    self.check_project(user, args[field])
+            if not args.get("project") and name not in OWN_SCOPE:
+                self.check_project(user, self.default_project)  # sin proyecto, engram usa el de la instancia
+        before = None
+        if name in OBSERVATION_TOOLS:
+            ids = [args[k] for k in OBSERVATION_ARGS if args.get(k) is not None]
+            for ident in ids:
+                memory = self.get(ident, user)  # 404 si no existe o es de otro proyecto
+                if name == "mem_update" and role != "admin" and memory["author"] != user:
+                    raise ApiError(403, "solo puedes editar tus propias memorias")
+                if name in ("mem_update", "mem_delete"):
+                    before = {k: memory[k] for k in ("id", "title", "content", "project", "author")}
+        if name == "mem_consolidate":
+            for ident in args.get("ids_to_delete") or []:
+                self.get(ident, user)
+        return before
+
+    def run_tool(self, user, role, name, args):
         native = {
-            "mem_search": lambda: self.search(args.get("query"), args.get("project"), args.get("limit")),
-            "mem_context": lambda: self.recent(args.get("project"), args.get("limit")),
-            "mem_get_observation": lambda: self.get(args.get("id")),
+            "mem_search": lambda: self.search(user, args.get("query"), args.get("project"), args.get("limit")),
+            "mem_context": lambda: self.recent(user, args.get("project"), args.get("limit")),
+            "mem_get_observation": lambda: self.get(args.get("id"), user),
             "mem_save": lambda: self.save(user, role, args),
         }
         if name in native:
@@ -339,7 +492,7 @@ class App:
         elif method == "ping":
             reply["result"] = {}
         elif method == "tools/list":
-            reply["result"] = {"tools": self.tools(role)}
+            reply["result"] = {"tools": self.tools(user, role)}
         elif method == "tools/call":
             args = params.get("arguments")
             args = args if isinstance(args, dict) else {}
@@ -418,7 +571,13 @@ class Handler(BaseHTTPRequestHandler):
             args = self.body()
             if not isinstance(args, dict):
                 raise ApiError(400, "se esperaba un objeto JSON")
-            return self.send(201, app.save(user, role, args))
+            try:
+                saved = app.save(user, role, args)
+            except ApiError as error:
+                app.audit(user, role, "mem_save", args, f"rechazada {error.status}")
+                raise
+            app.audit(user, role, "mem_save", dict(args, ids=[saved["id"]]), "ok")
+            return self.send(201, saved)
         if method == "POST" and path.startswith("/api/tools/"):
             args = self.body()
             name = path.rsplit("/", 1)[1]
@@ -435,17 +594,17 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             if path == "/api/tools":
                 return self.send(200, [{"name": t["name"], "description": t.get("description", ""),
-                                        "input_schema": t["inputSchema"]} for t in app.tools(role)])
+                                        "input_schema": t["inputSchema"]} for t in app.tools(user, role)])
             if path == "/api/me":
                 return self.send(200, {"name": user, "role": role})
             if path == "/api/search":
-                return self.send(200, app.search(query.get("q"), query.get("project"), query.get("limit")))
+                return self.send(200, app.search(user, query.get("q"), query.get("project"), query.get("limit")))
             if path == "/api/recent":
-                return self.send(200, app.recent(query.get("project"), query.get("limit")))
+                return self.send(200, app.recent(user, query.get("project"), query.get("limit")))
             if path == "/api/stats":
-                return self.send(200, app.stats())
+                return self.send(200, app.stats(user))
             if path.startswith("/api/observations/"):
-                return self.send(200, app.get(path.rsplit("/", 1)[1]))
+                return self.send(200, app.get(path.rsplit("/", 1)[1], user))
         raise ApiError(404, "no existe")
 
     def handle_method(self, method):
@@ -494,10 +653,13 @@ def main():
     serve.add_argument("--default-project", default="general")
     serve.add_argument("--mcp", action="store_true")
     serve.add_argument("--dashboard", action="store_true")
+    serve.add_argument("--deny", default="", help="herramientas que no se ofrecen, separadas por comas")
     key = commands.add_parser("key", help="gestionar claves")
     key.add_argument("action", choices=("add", "revoke", "list"))
     key.add_argument("name", nargs="?")
     key.add_argument("role", nargs="?", default="read")
+    key.add_argument("--projects", help="proyectos permitidos, separados por comas, o * para todos "
+                                        "(obligatorio salvo en admin)")
     copy = commands.add_parser("backup", help="copiar la base de forma segura")
     copy.add_argument("target", type=Path)
     for sub in (serve, key, copy):
@@ -511,17 +673,23 @@ def main():
             keys = load_keys(args.data)
             if args.action == "list":
                 for name, entry in keys.items():
-                    print(name, entry["role"])
+                    print(name, entry["role"], ",".join(entry.get("projects") or ["*"]))
             elif not args.name:
                 parser.error("falta el nombre")
             elif args.action == "add":
-                print(add_key(args.data, args.name, args.role))
+                if args.projects is None and args.role != "admin":
+                    raise ValueError("indica --projects a,b (o --projects '*' para todos los proyectos)")
+                print(add_key(args.data, args.name, args.role, args.projects.split(",") if args.projects else None))
             elif keys.pop(args.name, None):
                 save_keys(args.data, keys)
             else:
                 raise ValueError(f"no existe la clave de {args.name}")
         else:
-            app = App(args.data, args.default_project, args.mcp, args.dashboard)
+            deny = [t for t in args.deny.split(",") if t]
+            unknown = [t for t in deny if t not in KNOWN]
+            if unknown:
+                raise ValueError("--deny: herramientas desconocidas: " + ", ".join(unknown))
+            app = App(args.data, args.default_project, args.mcp, args.dashboard, deny)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
             try:
                 server = make_server(app, args.host, args.port)
