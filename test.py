@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 from datetime import date, timedelta
@@ -457,8 +458,41 @@ def check(root, dev, corp):
     assert request(dev, "/api/search?q=nómina".replace("ó", "%C3%B3"), reader) == (200, [])
 
     # respaldo, CLI real y revocación
-    server.backup(root / "dev", root / "copia.db")
-    assert (root / "copia.db").stat().st_size > 0
+    archive = root / "copia.tar.gz"  # #8: la base, las claves y el registro; sin las claves nadie entra al restaurar
+    server.backup(root / "dev", archive)
+    with tarfile.open(archive) as tar:
+        names = tar.getnames()
+    assert "engram.db" in names and "keys.json" in names and any(n.startswith("audit/") for n in names), names
+    try:
+        server.backup(root / "dev", archive)
+        raise AssertionError("no pisa un respaldo existente")
+    except ValueError:
+        pass
+    server.restore(archive, root / "restaurada")
+    restored = start(root / "restaurada")
+    try:
+        recent = "/api/recent?limit=100"
+        assert request(restored[2], recent, writer) == request(dev, recent, writer) and request(dev, recent, writer)[1], \
+            "la instancia restaurada devuelve las mismas memorias"
+        assert request(restored[2], "/api/me", writer)[1]["name"] == "ana", "las claves siguen funcionando"
+        assert list((root / "restaurada" / "audit").glob("*.jsonl")), "el registro de auditoría vuelve"
+    finally:
+        restored[1].shutdown()
+        restored[1].server_close()
+        restored[0].close()
+    try:
+        server.restore(archive, root / "restaurada")
+        raise AssertionError("no restaura encima de datos existentes")
+    except ValueError:
+        pass
+    evil = root / "malo.tar.gz"
+    with tarfile.open(evil, "w:gz") as tar:
+        tar.add(archive, "../fuera")
+    try:
+        server.restore(evil, root / "otra")
+        raise AssertionError("rechaza rutas fuera de la carpeta de datos")
+    except ValueError:
+        pass
     cli_src = Path(__file__).with_name("cli")
     if shutil.which("go") and cli_src.is_dir():  # la imagen Docker no trae Go: se prueba en el equipo
         binary = str(root / "engram-cli.exe")
