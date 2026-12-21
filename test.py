@@ -79,6 +79,7 @@ def main():
     check_limits(root)
     check_keys(root)
     check_search(root)
+    check_templates()
     print("OK")
 
 
@@ -116,6 +117,16 @@ def check_limits(root):
             httpd.shutdown()
             httpd.server_close()
             app.close()
+
+
+def check_templates():
+    """El bloque fijo de las plantillas se paga en cada sesión (#14): corto, y el manual vive en la skill."""
+    base = Path(__file__).with_name("plantillas")
+    fixed = sum((base / n).stat().st_size for n in ("AGENTS.md", "CLAUDE.md"))
+    assert fixed < 3500, f"las plantillas pesan {fixed} bytes (~{fixed // 3.5:.0f} tokens); el tope es 1 k tokens"
+    skill = (base / ".claude" / "skills" / "memoria-equipo" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill.startswith("---\nname: memoria-equipo\n") and "## 6. Qué no debe hacer el agente" in skill
+    assert "@" not in (base / "AGENTS.md").read_text(encoding="utf-8").replace("@AGENTS.md", ""), "sin importar el manual con @"
 
 
 def check_search(root):

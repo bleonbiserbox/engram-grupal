@@ -238,6 +238,21 @@ python test.py                                                        # necesita
 docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 ```
 
+## Plantillas y tokens
+
+`plantillas/AGENTS.md` y `plantillas/CLAUDE.md` son el bloque fijo que cada sesión carga: unas 15 líneas con
+las reglas que siempre aplican. El manual completo vive en la skill `plantillas/.claude/skills/memoria-equipo/`
+(cópiala a `.claude/skills/` del repositorio); mientras no se usa, en contexto solo ocupa su descripción.
+Para un agente sin skills, el mismo archivo se lee cuando hace falta, sin importarlo con `@`.
+
+| Medición (bytes, ~3,5 bytes por token) | Antes | Después |
+|---|---|---|
+| `AGENTS.md` + `CLAUDE.md` en cada sesión | 17 633 (~5,0 k tokens) | 1 453 (~0,4 k tokens) |
+| Skill `memoria-equipo`, solo al usarla | n/a | 14 688 (~4,2 k tokens) |
+
+Son estimaciones por tamaño de archivo; **falta medirlo con `/context` en Claude Code** antes y después de
+instalar las plantillas en un repositorio real.
+
 ## Límites conocidos
 
 - El contenido puede ser falso aunque pase la validación: solo se controla quién escribe y con qué forma.
