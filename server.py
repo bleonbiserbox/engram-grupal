@@ -276,6 +276,15 @@ def public(observation, preview=True):
     }
 
 
+def singular(query):
+    """Quita el plural a cada palabra (facturas -> factura, acciones -> accion). Aproximado: solo es un reintento."""
+    def one(word):
+        if len(word) > 4 and re.search(r"[nrldz]es$", word):
+            return word[:-2]
+        return word[:-1] if len(word) > 3 and word.endswith("s") else word
+    return " ".join(one(w) for w in query.split())
+
+
 def scope_params(project, limit):
     try:
         limit = max(1, min(int(limit or 20), 100))
@@ -440,8 +449,27 @@ class App:
     def search(self, user, query, project=None, limit=None):
         if not isinstance(query, str) or not query.strip():
             raise ApiError(400, "falta el texto a buscar")
-        return self._scoped(user, project, limit,
-                            lambda p: self._list("/search", dict(scope_params(p, limit), q=query)))
+        for text in dict.fromkeys((query, singular(query))):  # FTS5 no reconoce plurales: si no hay nada, sin ellos
+            found = self._search(user, text, project, limit)
+            if found:
+                return found
+        return []
+
+    def _search(self, user, text, project, limit):
+        scope = self.scope(user)
+        if project:
+            self.check_project(user, project)
+        if project or scope is None:
+            return self._list("/search", dict(scope_params(project, limit), q=text))
+        hits = []
+        for p in sorted(scope):  # una consulta por proyecto del alcance, y se ordena por la relevancia de engram
+            try:
+                hits += self.engram.call("GET", "/search", dict(scope_params(p, limit), q=text)) or []
+            except ApiError as error:
+                if error.status != 404:
+                    raise
+        hits.sort(key=lambda o: o.get("rank") or 0)  # bm25: menor es más relevante
+        return [public(o) for o in hits[:scope_params(None, limit)["limit"]]]
 
     def recent(self, user, project=None, limit=None):
         return self._scoped(user, project, limit,

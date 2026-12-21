@@ -129,6 +129,9 @@ módulo o servicio), **Qué aprendimos** (lo que evita repetir el error).
 Tipos válidos (`--tipo`): `decision`, `architecture`, `bugfix`, `pattern`, `config`, `discovery`,
 `learning`, `manual`.
 
+Para que la búsqueda acierte: pon las palabras clave en el título y escribe la memoria compartida en un solo
+idioma (español). La búsqueda exige todas las palabras; si no halla nada, reintenta sin plurales.
+
 Límites que valida el servidor: título hasta 200 caracteres, contenido hasta 20 000, proyecto en
 minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` hasta 120.
 
