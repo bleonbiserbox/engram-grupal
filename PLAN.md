@@ -203,14 +203,32 @@ claude mcp add --transport http memoria https://localhost:8444/mcp --header "Aut
 2. `cp .env.example .env` y poner los dominios.
 3. Abrir solo los puertos 80 y 443 (Docker publica puertos por encima de `ufw`).
 4. `docker compose up -d --build` y crear las claves.
-5. Programar el respaldo y copiarlo fuera del servidor:
+5. Programar el respaldo diario y copiarlo, cifrado, fuera del servidor (ver abajo).
+
+### Respaldos y restauración
+
+`server.py backup --data /data DESTINO.tar.gz` guarda en un solo archivo (0600) la base (copia coherente con la
+API de respaldo de SQLite), `keys.json`, `keys-usage.json` y `audit/`. Sin las claves nadie entra tras restaurar.
+`server.py restore ARCHIVO.tar.gz --data CARPETA_VACÍA` lo deja todo en su sitio; se niega si la carpeta ya tiene
+datos o si el archivo trae rutas inesperadas. `test.py` ensaya el ciclo completo: respaldar, restaurar en una
+instancia limpia y comprobar que devuelve las mismas memorias y que las claves siguen funcionando.
+
+Restauración en el servidor (el comando no se ha ensayado dentro de Docker; el ciclo sí, en `test.py`): `restore`
+no pisa datos, así que se hace sobre un volumen vacío. Con el servicio parado y el volumen de la instancia
+sustituido por uno nuevo (que pertenezca al usuario `app`):
 
 ```bash
-docker compose exec -T dev python server.py backup --data /data /data/respaldo-$(date +%F).db
-docker compose cp dev:/data/respaldo-$(date +%F).db ./
+docker compose run --rm --no-deps -v "$PWD/respaldo:/respaldo:ro" corp restore /respaldo/ARCHIVO.tar.gz --data /data
+docker compose up -d corp
 ```
 
-(igual con `corp`).
+Si el respaldo viene cifrado, primero `age -d -i CLAVE_PRIVADA -o ARCHIVO.tar.gz ARCHIVO.tar.gz.age`.
+
+`deploy/backup.sh dev|corp` es la plantilla de la tarea diaria: respaldo, cifrado con `age`, subida con `rclone` y
+aviso a un monitor tipo healthchecks.io. **No está probada contra un destino real** y quedan por decidir con la
+empresa: dónde vive la copia (B2, S3, Drive), dónde se guarda la clave privada de `age` (nunca en este servidor),
+la retención (propuesta: 7 diarias, 4 semanales, 6 mensuales, vía ciclo de vida del bucket), quién recibe la alerta
+y quién ensaya la restauración cada mes. Alternativa: `restic`, que trae cifrado, deduplicación y retención.
 
 ### Producción: lo que ya trae el compose y lo que falta decidir
 
