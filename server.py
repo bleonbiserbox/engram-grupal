@@ -6,6 +6,7 @@ Solo biblioteca estándar. engram queda escuchando en 127.0.0.1 y nunca se publi
 import argparse
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from bridge import KNOWN, LOCAL_ONLY, ROLES, Bridge, allowed
+from limits import Limiter, parse_networks, parse_rate
 
 SESSION_TOOLS = {"mem_capture_passive", "mem_save_prompt"}
 # Herramientas que no se pueden acotar a unos proyectos (ids opacos, listados globales, diagnóstico)
@@ -100,9 +102,10 @@ INSTRUCTIONS = (
 
 
 class ApiError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, retry_after=None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
 
 
 def digest(key):
@@ -253,10 +256,13 @@ def scope_params(project, limit):
 
 
 class App:
-    def __init__(self, data, default_project="general", mcp=False, dashboard=False, deny=()):
+    def __init__(self, data, default_project="general", mcp=False, dashboard=False, deny=(),
+                 rate_limit="60/min", trusted_proxies=()):
         self.data = Path(data).resolve()
         self.deny = set(deny)  # herramientas que esta instancia no ofrece a nadie
         self.audit_lock = threading.Lock()
+        self.limits = Limiter(parse_rate(rate_limit), 20)
+        self.trusted = parse_networks(",".join(trusted_proxies)) if trusted_proxies else []
         self.default_project = default_project
         self.mcp = mcp
         self.dashboard = dashboard
@@ -633,6 +639,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ApiError(400, "JSON inválido") from None
 
+    def client_ip(self):
+        """IP del socket; `X-Forwarded-For` solo se cree si la petición viene de un proxy de confianza (Caddy)."""
+        peer = self.client_address[0]
+        forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+        try:
+            if forwarded and any(ipaddress.ip_address(peer) in net for net in self.server.app.trusted):
+                return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+        return peer
+
     def read(self, user, role, name, query, fetch):
         """Una lectura por REST (CLI y dashboard): queda quién, qué proyecto y qué ids devolvió; nunca el texto."""
         app = self.server.app
@@ -665,7 +682,19 @@ class Handler(BaseHTTPRequestHandler):
         is_mcp = app.mcp and path == "/mcp"
         if not (is_mcp or path.startswith("/api/")):
             raise ApiError(404, "no existe")
-        user, role = app.user(self.headers.get("Authorization"))
+        ip = self.client_ip()
+        wait = app.limits.blocked(ip)
+        if wait:
+            raise ApiError(429, "demasiados intentos con clave inválida; espera un momento", wait)
+        try:
+            user, role = app.user(self.headers.get("Authorization"))
+        except ApiError:
+            app.limits.fail(ip)
+            raise
+        wait = app.limits.take(user)
+        if wait:
+            app.audit_after(user, role, "limite", {}, "rechazada 429")
+            raise ApiError(429, "demasiadas peticiones con esta clave; espera un momento", wait)
         if is_mcp:
             if method != "POST":
                 return self.send(405, {"error": "usa POST"}, extra=[("Allow", "POST")])
@@ -721,6 +750,8 @@ class Handler(BaseHTTPRequestHandler):
             self.route(method)
         except ApiError as error:
             extra = [("WWW-Authenticate", "Bearer")] if error.status == 401 else []
+            if error.retry_after:
+                extra.append(("Retry-After", str(error.retry_after)))
             self.send(error.status, {"error": str(error)}, extra=extra)
         except Exception as error:  # sin detalles internos hacia el cliente
             self.log_error("error interno: %r", error)
@@ -763,6 +794,9 @@ def main():
     serve.add_argument("--mcp", action="store_true")
     serve.add_argument("--dashboard", action="store_true")
     serve.add_argument("--deny", default="", help="herramientas que no se ofrecen, separadas por comas")
+    serve.add_argument("--rate-limit", default="60/min", help="peticiones por clave, con ráfagas de hasta 20")
+    serve.add_argument("--trusted-proxy", default="",
+                       help="redes (CIDR, separadas por comas) cuyo X-Forwarded-For se acepta, p. ej. la de Caddy")
     key = commands.add_parser("key", help="gestionar claves")
     key.add_argument("action", choices=("add", "revoke", "list", "projects"))
     key.add_argument("name", nargs="?")
@@ -803,7 +837,8 @@ def main():
             if sin:
                 print("aviso: claves sin proyectos (no ven nada hasta `key projects NOMBRE a,b`): "
                       + ", ".join(sin), file=sys.stderr, flush=True)
-            app = App(args.data, args.default_project, args.mcp, args.dashboard, deny)
+            app = App(args.data, args.default_project, args.mcp, args.dashboard, deny, args.rate_limit,
+                      [n for n in args.trusted_proxy.split(",") if n.strip()])
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
             try:
                 server = make_server(app, args.host, args.port)

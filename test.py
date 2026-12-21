@@ -34,7 +34,20 @@ def request(base, path, key=None, body=None):
         return status, raw.decode()
 
 
+def raw(base, path, key=None, extra=None):
+    """Estado y cabeceras de una petición GET."""
+    headers = dict(extra or {})
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    try:
+        with OPENER.open(Request(base + path, headers=headers), timeout=30) as response:
+            return response.status, response.headers
+    except HTTPError as error:
+        return error.code, error.headers
+
+
 def start(data, **options):
+    options.setdefault("rate_limit", "1000000/min")  # las pruebas generales no deben chocar con el límite
     app = server.App(data, **options)
     httpd = server.make_server(app, "127.0.0.1", 0)
     httpd.RequestHandlerClass.log_message = lambda *_: None
@@ -62,7 +75,44 @@ def main():
                 httpd.shutdown()
                 httpd.server_close()
                 app.close()
+    check_limits(root)
     print("OK")
+
+
+def check_limits(root):
+    """Límite por clave y por IP (#9), con reloj falso para no esperar."""
+    trusted = start(root / "lim", rate_limit="3/min", trusted_proxies=["127.0.0.0/8"])
+    plain = start(root / "lim2", rate_limit="3/min")
+    try:
+        app, _, base = trusted
+        first, second = (server.add_key(root / "lim", n, "read", ["*"]) for n in ("a", "b"))
+        now = [1000.0]
+        app.limits.clock = lambda: now[0]
+        assert [raw(base, "/api/me", first)[0] for _ in range(3)] == [200, 200, 200]
+        status, headers = raw(base, "/api/me", first)
+        assert status == 429 and int(headers["Retry-After"]) >= 1, (status, headers)
+        assert raw(base, "/api/me", second)[0] == 200, "otra clave no se ve afectada"
+        now[0] += 61
+        assert raw(base, "/api/me", first)[0] == 200, "pasada la ventana vuelve a responder"
+        assert "rechazada 429" in "".join(f.read_text(encoding="utf-8") for f in (root / "lim" / "audit").glob("*.jsonl"))
+        # fallos de autenticación: 20 por minuto y por IP; el X-Forwarded-For solo cuenta si viene de un proxy de confianza
+        now[0] += 61
+        spoof = {"X-Forwarded-For": "9.9.9.9"}
+        assert [raw(base, "/api/me", "mala", spoof)[0] for _ in range(20)] == [401] * 20
+        assert raw(base, "/api/me", second, spoof)[0] == 429, "esa IP quedó bloqueada"
+        assert raw(base, "/api/me", second, {"X-Forwarded-For": "8.8.8.8"})[0] == 200, "otra IP no"
+        now[0] += 61
+        assert raw(base, "/api/me", second, spoof)[0] == 200, "el bloqueo vence"
+        app2, _, base2 = plain
+        server.add_key(root / "lim2", "c", "read", ["*"])
+        for number in range(20):  # sin proxy de confianza, cambiar la cabecera no sirve para repartir los fallos
+            assert raw(base2, "/api/me", "mala", {"X-Forwarded-For": f"10.0.0.{number}"})[0] == 401
+        assert raw(base2, "/api/me", "mala", {"X-Forwarded-For": "10.0.1.1"})[0] == 429
+    finally:
+        for app, httpd, _ in (trusted, plain):
+            httpd.shutdown()
+            httpd.server_close()
+            app.close()
 
 
 def check(root, dev, corp):
