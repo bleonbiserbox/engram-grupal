@@ -52,6 +52,11 @@ def main():
             corp = start(root / "corp", default_project="administracion", mcp=True, dashboard=True)
             running = [dev, corp]
             check(root, dev[2], corp[2])
+            sessions = corp[0].engram.call("GET", "/sessions/recent", {"project": "administracion", "limit": 100})
+            assert not [s["id"] for s in sessions if any(n in s["id"] for n in ("carla", "rosa", "pablo"))], \
+                "una clave acotada no deja sesiones en un proyecto fuera de su alcance (#19)"
+            for app, _, _ in running:  # ENGRAM_HTTP_TOKEN cierra export, import y borrados HTTP de engram (#17)
+                assert request(app.engram.base, "/export")[0] == 401, "alguien quitó ENGRAM_HTTP_TOKEN"
         finally:
             for app, httpd, _ in running:
                 httpd.shutdown()
@@ -186,6 +191,7 @@ def check(root, dev, corp):
     assert tool(contab, "mem_list_projects")[0] == 403, "listado global no se ofrece a claves acotadas"
     assert "mem_list_projects" not in {t["name"] for t in request(corp, "/api/tools", contab)[1]}
     assert tool(contab, "mem_stats", project="rrhh")[0] == 403
+    assert tool(contab, "mem_session_start", id="sin-proyecto")[0] == 403, "el proyecto por defecto no está en su alcance"
     assert {t["name"] for t in request(corp, "/api/tools", contribuye)[1]} == {
         "mem_search", "mem_context", "mem_get_observation", "mem_save", "mem_update"}
     assert tool(contribuye, "mem_pin", id=rid)[0] == 403

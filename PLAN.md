@@ -90,6 +90,10 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   puede escribir, responde 503 y no se ejecuta; en las lecturas, el fallo solo avisa en el log. La retención
   (propuesta: 12 meses) y el respaldo del registro los decide la empresa (#8); no hay rotación automática
   ni encadenado de hashes.
+- **`ENGRAM_HTTP_TOKEN` es a propósito.** La pasarela lo genera al azar en cada arranque y nunca lo envía:
+  así `DELETE /sessions|observations|prompts`, `GET /export` y `POST /import` de engram quedan cerrados (401)
+  para todos, incluida la pasarela. El borrado pasa solo por el puente MCP, con sus permisos y su registro, y
+  no hay exportación ni importación por HTTP. `test.py` falla si alguien lo quita.
 - `serve --deny a,b` quita herramientas de toda la instancia. La corporativa arranca sin
   `mem_search_prompts`, `mem_save_prompt` ni `mem_capture_passive`, para que los prompts de las personas no
   queden guardados.
@@ -212,9 +216,8 @@ docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 - El contenido puede ser falso aunque pase la validación: solo se controla quién escribe y con qué forma.
 - Una clave con `*` lee todos los proyectos de su instancia; sin lista de proyectos no lee ninguno.
 - No hay límite de peticiones por clave, cifrado de respaldos, OAuth para Claude Team/Enterprise ni
-  cola de aprobación; ver la auditoría externa (`AUDITORIA-engram-grupal.md`).
-- Una clave `write` puede reescribir memorias ajenas con `mem_update`, y una `admin` borrar o fusionar
-  proyectos. Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
+  cola de aprobación; ver el índice de la auditoría externa: https://github.com/bleonbiserbox/engram-grupal/issues/1
+- Una `admin` puede editar, borrar o fusionar lo de cualquiera (una `write` solo edita lo suyo). Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
 - Sin límite de intentos por clave.
 - Las llamadas a las herramientas oficiales se serializan en un solo proceso `engram mcp` por instancia.
 - No se probó con muchos usuarios a la vez.
