@@ -47,6 +47,10 @@ docker compose exec dev  python server.py key --data /data add jefe admin
 docker compose exec dev  python server.py key --data /data list
 docker compose exec dev  python server.py key --data /data projects ana api,catalogo
 docker compose exec dev  python server.py key --data /data revoke ana
+# las claves vencen a los 90 días (--expires 180d; never solo para admin). `rotate` da una clave nueva con el
+# mismo rol y proyectos y anula la anterior al instante. `list` muestra vencimiento y último uso (se guarda
+# en keys-usage.json cada 5 minutos, así que puede ir hasta 5 minutos atrasado)
+docker compose exec dev  python server.py key --data /data rotate ana
 ```
 
 Para apagar: `docker compose down` (los datos se conservan; `down -v` los **borra**).
@@ -70,6 +74,10 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.8, por MCP y por `eng
   `mem_merge_projects`, porque no se pueden limitar a un proyecto. Las claves creadas antes de esta
   función (o con la lista vacía) no ven ningún proyecto hasta que un admin ejecute `key projects`; `serve`
   avisa en el log de cuáles son. `admin` sin lista ve todo.
+- Las claves nuevas vencen (90 días por defecto). Una clave vencida recibe 401 con el motivo, y desde 7 días
+  antes cada respuesta lleva `X-Key-Days-Left`, que el CLI muestra como aviso. Las claves anteriores a este
+  cambio no tienen vencimiento: `serve` las lista en el log y `key rotate NOMBRE` les pone uno. La clave anterior
+  no tiene plazo de gracia.
 - Solo `admin` edita memorias ajenas, ni con `mem_update` ni con `mem_save`: a las claves que no son
   admin el servidor les antepone `usuario/` al `topic_key` (se cuenta en los 120 caracteres), así que el
   mismo tema de otra persona crea otra memoria. Admin usa el tema tal cual (`ana/auth/tokens` para

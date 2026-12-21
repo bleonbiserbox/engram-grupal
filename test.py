@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -76,6 +77,7 @@ def main():
                 httpd.server_close()
                 app.close()
     check_limits(root)
+    check_keys(root)
     print("OK")
 
 
@@ -113,6 +115,61 @@ def check_limits(root):
             httpd.shutdown()
             httpd.server_close()
             app.close()
+
+
+def check_keys(root):
+    """Vencimiento, último uso y rotación de claves (#16)."""
+    data = root / "keys"
+    app, httpd, base = start(data)
+    try:
+        for bad in ("0d", "abc", "-5d", "99999d", ""):
+            try:
+                server.add_key(data, "x", "read", ["*"], bad)
+                raise AssertionError(f"plazo inválido aceptado: {bad!r}")
+            except ValueError:
+                pass
+        try:
+            server.add_key(data, "x", "read", ["*"], "never")
+            raise AssertionError("solo admin puede no vencer")
+        except ValueError:
+            pass
+        assert "x" not in server.load_keys(data)
+        today = date.today()
+        key = server.add_key(data, "ana", "write", ["*"])
+        entry = server.load_keys(data)["ana"]
+        assert entry["created"] == today.isoformat() and entry["expires"] == (today + timedelta(days=90)).isoformat()
+        server.add_key(data, "jefe", "admin", None, "never")
+        assert server.load_keys(data)["jefe"]["expires"] is None
+        assert request(base, "/api/me", key)[1]["name"] == "ana"
+        assert "X-Key-Days-Left" not in raw(base, "/api/me", key)[1], "sin aviso mientras queda tiempo"
+
+        def set_expiry(days):
+            keys = server.load_keys(data)
+            keys["ana"]["expires"] = (today + timedelta(days=days)).isoformat()
+            server.save_keys(data, keys)
+
+        set_expiry(3)
+        assert raw(base, "/api/me", key)[1]["X-Key-Days-Left"] == "3"
+        set_expiry(-1)
+        status, body = request(base, "/api/me", key)
+        assert status == 401 and "vencida" in body["error"] and "key rotate ana" in body["error"], (status, body)
+
+        fresh = server.rotate_key(data, "ana")
+        assert request(base, "/api/me", key)[0] == 401, "la clave anterior deja de servir"
+        assert request(base, "/api/me", fresh)[1] == {"name": "ana", "role": "write"}
+        rotated = server.load_keys(data)["ana"]
+        assert rotated["projects"] == ["*"] and rotated["expires"] == (today + timedelta(days=90)).isoformat()
+
+        app.flush_usage()
+        assert json.loads((data / "keys-usage.json").read_text(encoding="utf-8")).get("ana"), "último uso"
+        listing = subprocess.run([sys.executable, str(Path(server.__file__)), "key", "list", "--data", str(data)],
+                                 check=True, capture_output=True, text=True).stdout
+        assert "ana" in listing and rotated["expires"] in listing and "último uso" in listing, listing
+        assert rotated["hash"] not in listing and fresh not in listing, "key list no imprime claves ni hashes"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.close()
 
 
 def check(root, dev, corp):
