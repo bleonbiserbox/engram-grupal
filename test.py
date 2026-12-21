@@ -220,6 +220,8 @@ def check(root, dev, corp):
         output = subprocess.run([binary, "buscar", "configuración", "--proyecto", "api"], env=env, check=True,
                                 stdout=subprocess.PIPE).stdout.decode("utf-8")
         assert "Desde CLI" in output and "configuración" in output, output
+    elif os.environ.get("REQUIRE_CLI"):
+        raise SystemExit("REQUIRE_CLI=1 pero falta Go o la carpeta cli: la prueba del CLI no se puede omitir")
     else:
         print("aviso: sin Go o sin carpeta cli; se omite la prueba del CLI")
 
