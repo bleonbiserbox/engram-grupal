@@ -70,8 +70,10 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   `mem_merge_projects`, porque no se pueden limitar a un proyecto. Las claves creadas antes de esta
   función (o con la lista vacía) no ven ningún proyecto hasta que un admin ejecute `key projects`; `serve`
   avisa en el log de cuáles son. `admin` sin lista ve todo.
-- Solo `admin` edita memorias ajenas con `mem_update`; el resto, solo las suyas (guardar con el mismo
-  `--tema` sobre una memoria ajena sigue pudiendo sobrescribirla).
+- Solo `admin` edita memorias ajenas, ni con `mem_update` ni con `mem_save`: a las claves que no son
+  admin el servidor les antepone `usuario/` al `topic_key` (se cuenta en los 120 caracteres), así que el
+  mismo tema de otra persona crea otra memoria. Admin usa el tema tal cual (`ana/auth/tokens` para
+  actualizar la de ana). Dos personas no pueden mantener un mismo tema entre ambas.
 - **Filtro de secretos:** `mem_save` (también `topic_key`) y **todo** el texto que llega a las demás
   herramientas (`find`/`replace` de `mem_update`, campos nuevos de futuras versiones, valores anidados)
   rechazan (422) claves

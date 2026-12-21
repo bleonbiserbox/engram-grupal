@@ -299,6 +299,15 @@ class App:
                                 f"`key projects {user} a,b`")
         return set(projects)
 
+    def own_topic(self, user, role, topic):
+        """Una clave que no es admin solo actualiza lo suyo: su tema lleva el prefijo `usuario/`."""
+        if role == "admin" or not topic or topic.startswith(f"{user}/"):
+            return topic
+        topic = f"{user}/{topic}"
+        if len(topic) > 120:
+            raise ApiError(400, "topic_key inválido (máximo 120 caracteres, contando el prefijo de tu usuario)")
+        return topic
+
     def check_project(self, user, project):
         scope = self.scope(user)
         if scope is not None and project not in scope:
@@ -394,6 +403,7 @@ class App:
             raise ApiError(400, "topic_key inválido")
         self.check_project(user, project)
         self.reject_secrets(title, content, topic)
+        topic = self.own_topic(user, role, topic)
         session = self.session(user, project)
         # El autor lo pone el servidor según la clave; el cliente no puede elegirlo.
         result = self.engram.call("POST", "/observations", body={
@@ -470,6 +480,8 @@ class App:
                     self.check_project(user, args[field])
             if not args.get("project") and name not in OWN_SCOPE:
                 self.check_project(user, self.default_project)  # sin proyecto, engram usa el de la instancia
+        if name == "mem_update" and isinstance(args.get("topic_key"), str):
+            args["topic_key"] = self.own_topic(user, role, args["topic_key"])
         before = None
         if name in OBSERVATION_TOOLS:
             ids = [args[k] for k in OBSERVATION_ARGS if args.get(k) is not None]

@@ -73,7 +73,7 @@ Para qué sirve cada grupo:
   completa; `mem_timeline` muestra lo anterior y posterior a una memoria; `mem_stats` y
   `mem_list_projects` cuentan; `mem_search_prompts` busca prompts guardados; `mem_suggest_topic_key`
   propone un `topic_key`; `mem_current_project` dice el proyecto por defecto.
-- **Guardar y corregir:** `mem_save` crea o, con el mismo `topic_key`, actualiza; `mem_update` edita por
+- **Guardar y corregir:** `mem_save` crea o, con el mismo `topic_key` **tuyo**, actualiza; `mem_update` edita por
   id; `mem_pin` y `mem_unpin` fijan memorias para que salgan primero.
 - **Sesiones:** `mem_session_start`, `mem_session_end`, `mem_session_summary` y `mem_session_finalize`
   abren, cierran y resumen una sesión de trabajo; `mem_save_prompt` guarda el prompt de la persona;
@@ -105,7 +105,9 @@ Argumentos que ya hicieron tropezar a otros agentes:
 4. **Guardar solo lo confirmado** (sección 5) y **con la persona al tanto**: di qué vas a guardar y en
    qué proyecto, y guarda cuando lo apruebe o cuando haya pedido guardar.
 5. **Corregir en lugar de duplicar.** Antes de guardar, busca si ya existe algo del mismo tema. Si es
-   el mismo tema, guarda con el mismo `--tema` (`topic_key`) para actualizar esa memoria.
+   el mismo tema, guarda con el mismo `--tema` (`topic_key`) para actualizar **tu** memoria. El servidor
+   antepone tu usuario al tema (`ana/auth/tokens`), así que el mismo `--tema` de otra persona crea otra
+   memoria y nunca pisa la tuya. Para corregir lo de otra persona, avisa a un `admin`.
 6. **Pasar el proyecto siempre**, con el nombre del repositorio (`--proyecto`). Sin proyecto, todo cae
    en el proyecto por defecto (`general`) y se mezcla.
 7. **Reportar fallos tal cual.** Si un comando falla, di el mensaje exacto y qué intentaste. No
@@ -166,9 +168,9 @@ minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` has
 - **No verifica que lo guardado sea cierto.** Solo controla quién escribe y con qué forma. Una memoria
   puede estar equivocada, obsoleta o ser de alguien que se equivocó. Trátala como una pista.
 - **No pide aprobación antes de publicar.** Lo que se guarda queda visible de inmediato para todos.
-- **No guarda versiones.** Editar una memoria o repetir el mismo `topic_key` **sobrescribe** el
-  contenido anterior sin aviso, y el autor pasa a ser quien editó. Si dos personas editan a la vez,
-  gana la última. Antes de actualizar, lee la versión actual con `ver`.
+- **No guarda versiones.** Editar una memoria o repetir tu mismo `topic_key` **sobrescribe** el
+  contenido anterior sin aviso. Solo tú (o un `admin`) puedes hacerlo con lo tuyo. Si dos sesiones tuyas
+  editan a la vez, gana la última. Antes de actualizar, lee la versión actual con `ver`.
 - **El autor solo es fiable en las memorias creadas con `mem_save` / `guardar`.** Lo que escriben
   `mem_session_summary`, `mem_consolidate` y el resto de herramientas oficiales sale «sin autor».
 - **Una clave `write` puede reescribir memorias ajenas** con `mem_update`, y una `admin` puede borrar o

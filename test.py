@@ -86,11 +86,14 @@ def check(root, dev, corp):
     assert full["content"] == memory["content"], full
     assert request(dev, "/api/recent?project=api", reader)[1][0]["id"] == saved["id"]
 
-    # mismo topic_key actualiza y el autor pasa a ser quien corrigió
-    status, again = request(dev, "/api/observations", other, dict(memory, content="Expira a las 12 horas."))
+    # el mismo topic_key actualiza lo propio, pero no pisa lo de otra persona (#4)
+    status, again = request(dev, "/api/observations", writer, dict(memory, content="Expira a las 10 horas."))
     assert status == 201 and again["id"] == saved["id"], (status, again)
+    status, theirs = request(dev, "/api/observations", other, dict(memory, content="Expira a las 12 horas."))
+    assert status == 201 and theirs["id"] != saved["id"], "luis no pisa la memoria de ana"
     updated = request(dev, f"/api/observations/{saved['id']}", reader)[1]
-    assert updated["author"] == "luis" and "12" in updated["content"], updated
+    assert updated["author"] == "ana" and "10" in updated["content"], updated
+    assert request(dev, f"/api/observations/{theirs['id']}", reader)[1]["author"] == "luis"
     assert "api" in request(dev, "/api/stats", reader)[1]["projects"]
 
     # desarrollo no expone MCP ni dashboard
@@ -243,6 +246,23 @@ def check(root, dev, corp):
     assert tool(boss, "mem_stats", campo_nuevo="-----BEGIN PRIVATE KEY-----")[0] == 422, "campo inventado"
     assert tool(boss, "mem_stats", anidado={"a": [{"b": llave}]})[0] == 422, "valor anidado"
     assert tool(contribuye, "mem_search", query="NIT 900.123.456-7", project="rrhh")[0] == 200, "query no se filtra"
+
+    # topic_key: ni mem_save ni mem_update pisan memorias ajenas; admin sí puede (#4)
+    tema = {"title": "Cierre mensual", "project": "contabilidad", "topic_key": "contabilidad/cierre"}
+    ana = server.add_key(root / "corp", "ana", "contribuir", ["contabilidad"])
+    beto = server.add_key(root / "corp", "beto", "contribuir", ["contabilidad"])
+    n = tool(ana, "mem_save", content="versión de ana", **tema)[1]["result"]["id"]
+    m = tool(beto, "mem_save", content="versión de beto", **tema)[1]["result"]["id"]
+    assert m != n, "beto obtiene una memoria propia"
+    mem = request(corp, f"/api/observations/{n}", ana)[1]
+    assert mem["content"] == "versión de ana" and mem["author"] == "ana", mem
+    assert tool(ana, "mem_save", content="ana corrige", **tema)[1]["result"]["id"] == n, "la misma persona actualiza"
+    assert tool(beto, "mem_update", id=m, expected_project="contabilidad", topic_key="contabilidad/cierre")[1]["is_error"] is False
+    assert request(corp, f"/api/observations/{n}", ana)[1]["content"] == "ana corrige", "mem_update no toca la de ana"
+    assert tool(boss, "mem_save", content="admin corrige", **dict(tema, topic_key="ana/contabilidad/cierre"))[1]["result"]["id"] == n
+    assert request(corp, f"/api/observations/{n}", ana)[1]["content"] == "admin corrige"
+    largo = tool(ana, "mem_save", content="x", **dict(tema, topic_key="t" * 118))
+    assert largo[0] == 400, "el prefijo cuenta en los 120 caracteres"
 
     # las dos bases están separadas
     assert request(corp, "/api/search?q=token", admin) == (200, [])
