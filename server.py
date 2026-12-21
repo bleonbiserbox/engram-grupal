@@ -34,7 +34,9 @@ OBSERVATION_TOOLS = {"mem_update", "mem_pin", "mem_unpin", "mem_delete", "mem_ti
 OBSERVATION_ARGS = ("id", "observation_id", "memory_id_a", "memory_id_b")  # `id` es de observación en estas herramientas
 # Estas ya resuelven el proyecto por sí mismas (o por el id), no hace falta mirar el de la instancia
 OWN_SCOPE = OBSERVATION_TOOLS | {"mem_session_start", "mem_search", "mem_context", "mem_get_observation", "mem_save"}
-TEXT_ARGS = ("title", "content", "new_title", "new_content", "summary", "reasoning")
+# El filtro revisa todo el texto que llega; solo se salta lo que no se guarda o no es texto libre.
+EXEMPT_ARGS = {"id", "observation_id", "memory_id_a", "memory_id_b", "ids", "ids_to_delete", "limit",
+               "project", "expected_project", "session_id", "query"}
 
 # Patrones de secretos y datos sensibles que no deben entrar en una memoria que lee todo el equipo.
 SECRETS = (
@@ -59,6 +61,19 @@ def luhn(digits):
             number = number * 2 - 9 if number > 4 else number * 2
         total += number
     return total % 10 == 0
+
+
+def strings(value):
+    """Todos los textos dentro de un valor JSON, también en listas y objetos (sin recursión)."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
 
 
 def find_secret(text):
@@ -378,7 +393,7 @@ class App:
         if not isinstance(topic, str) or len(topic) > 120:
             raise ApiError(400, "topic_key inválido")
         self.check_project(user, project)
-        self.reject_secrets(title, content)
+        self.reject_secrets(title, content, topic)
         session = self.session(user, project)
         # El autor lo pone el servidor según la clave; el cliente no puede elegirlo.
         result = self.engram.call("POST", "/observations", body={
@@ -446,8 +461,9 @@ class App:
         scope = self.scope(user)
         if scope is not None and name in UNSCOPABLE:
             raise ApiError(403, f"{name} no está disponible con una clave limitada a proyectos")
-        for field in TEXT_ARGS:
-            self.reject_secrets(args.get(field))
+        for field, value in args.items():
+            if field not in EXEMPT_ARGS:
+                self.reject_secrets(*strings(value))
         if scope is not None:
             for field in ("project", "expected_project"):
                 if args.get(field):

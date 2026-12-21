@@ -230,6 +230,20 @@ def check(root, dev, corp):
     assert [m["project"] for m in request(corp, "/api/recent", "clave-vieja")[1]] == ["contabilidad"]
     assert request(corp, f"/api/observations/{rid}", "clave-vieja")[0] == 404
 
+    # el filtro revisa todos los campos de texto, no una lista (#3)
+    before = request(corp, f"/api/observations/{mine}", contribuye)[1]
+    status, body = tool(contribuye, "mem_update", id=mine, expected_project="rrhh", find="Reunión",
+                        replace="password=Sup3rS3cret!")
+    assert status == 422 and "Sup3rS3cret" not in json.dumps(body), (status, body)
+    assert request(corp, f"/api/observations/{mine}", contribuye)[1] == before, "la memoria no cambió"
+    llave = "AKIA" + "ABCDEFGHIJKLMNOP"
+    assert tool(contribuye, "mem_save", title="t", content="ok", project="rrhh", topic_key=llave)[0] == 422
+    assert request(corp, "/api/observations", rrhh, {"title": "t", "content": "ok", "project": "rrhh",
+                                                     "topic_key": llave})[0] == 422
+    assert tool(boss, "mem_stats", campo_nuevo="-----BEGIN PRIVATE KEY-----")[0] == 422, "campo inventado"
+    assert tool(boss, "mem_stats", anidado={"a": [{"b": llave}]})[0] == 422, "valor anidado"
+    assert tool(contribuye, "mem_search", query="NIT 900.123.456-7", project="rrhh")[0] == 200, "query no se filtra"
+
     # las dos bases están separadas
     assert request(corp, "/api/search?q=token", admin) == (200, [])
     assert request(dev, "/api/search?q=nómina".replace("ó", "%C3%B3"), reader) == (200, [])

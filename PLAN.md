@@ -72,9 +72,13 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   avisa en el log de cuáles son. `admin` sin lista ve todo.
 - Solo `admin` edita memorias ajenas con `mem_update`; el resto, solo las suyas (guardar con el mismo
   `--tema` sobre una memoria ajena sigue pudiendo sobrescribirla).
-- **Filtro de secretos:** `mem_save` y los campos de texto de las demás herramientas rechazan (422) claves
+- **Filtro de secretos:** `mem_save` (también `topic_key`) y **todo** el texto que llega a las demás
+  herramientas (`find`/`replace` de `mem_update`, campos nuevos de futuras versiones, valores anidados)
+  rechazan (422) claves
   privadas, tokens de AWS, GitHub, Slack, Google y JWT, `password=...`, cadenas de conexión con contraseña,
-  tarjetas (Luhn) y cédula o NIT. Es un filtro de patrones, no una garantía.
+  tarjetas (Luhn) y cédula o NIT. Solo se salta lo que no se guarda: ids, `limit`, `project`,
+  `expected_project`, `session_id` y `query`. Es un filtro de patrones, no una garantía: un secreto partido
+  en varias ediciones no se detecta.
 - **Auditoría:** `<datos>/audit.jsonl` anota fecha, persona, rol, herramienta, proyecto, ids y resultado de
   cada llamada, y una copia previa de lo que se edita o borra. No copia el contenido nuevo.
 - `serve --deny a,b` quita herramientas de toda la instancia. La corporativa arranca sin
