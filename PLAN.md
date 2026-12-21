@@ -215,10 +215,15 @@ docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 
 - El contenido puede ser falso aunque pase la validación: solo se controla quién escribe y con qué forma.
 - Una clave con `*` lee todos los proyectos de su instancia; sin lista de proyectos no lee ninguno.
-- No hay límite de peticiones por clave, cifrado de respaldos, OAuth para Claude Team/Enterprise ni
+- No hay cifrado de respaldos, OAuth para Claude Team/Enterprise ni
   cola de aprobación; ver el índice de la auditoría externa: https://github.com/bleonbiserbox/engram-grupal/issues/1
 - Una `admin` puede editar, borrar o fusionar lo de cualquiera (una `write` solo edita lo suyo). Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
-- Sin límite de intentos por clave.
+- **Límites de peticiones:** cada clave tiene un cubo de fichas (`serve --rate-limit 60/min`, ráfagas de
+  hasta 20); al pasarse responde 429 con `Retry-After` y lo anota en la auditoría. Aparte, 20 claves
+  inválidas por minuto desde una misma IP la bloquean un rato (429). El `X-Forwarded-For` solo se acepta de
+  las redes de `--trusted-proxy` (en el compose, las privadas de Docker, donde está Caddy); si no, todas
+  las personas detrás de Caddy compartirían una sola IP. Los contadores viven en memoria: se reinician al
+  reiniciar. No limita el tamaño ni el tiempo de lo que ya está ejecutando el puente (60 s por llamada).
 - Las llamadas a las herramientas oficiales se serializan en un solo proceso `engram mcp` por instancia.
 - No se probó con muchos usuarios a la vez.
 - Si `server.py` se cierra a la fuerza fuera de Docker, puede quedar un `engram serve` huérfano.
