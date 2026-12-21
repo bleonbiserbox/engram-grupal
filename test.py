@@ -52,6 +52,8 @@ def main():
             corp = start(root / "corp", default_project="administracion", mcp=True, dashboard=True)
             running = [dev, corp]
             check(root, dev[2], corp[2])
+            for app, _, _ in running:  # ENGRAM_HTTP_TOKEN cierra export, import y borrados HTTP de engram (#17)
+                assert request(app.engram.base, "/export")[0] == 401, "alguien quitó ENGRAM_HTTP_TOKEN"
         finally:
             for app, httpd, _ in running:
                 httpd.shutdown()

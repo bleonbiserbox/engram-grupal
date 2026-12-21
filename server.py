@@ -179,6 +179,9 @@ class Engram:
         # Sin variables ENGRAM_* heredadas: nada de sincronizar esta base con otro lado.
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENGRAM_")}
         env["ENGRAM_DATA_DIR"] = str(home)
+        # A propósito: con este token engram exige `Authorization: Bearer` en DELETE /sessions|observations|prompts,
+        # GET /export y POST /import. La pasarela nunca lo envía, así que esas rutas quedan cerradas para todos y el
+        # borrado solo pasa por el puente MCP (con sus permisos y su registro). No lo quites. Ver test.py.
         env["ENGRAM_HTTP_TOKEN"] = secrets.token_urlsafe(32)
         self.base = f"http://127.0.0.1:{port}"
         self.opener = build_opener(ProxyHandler({}))

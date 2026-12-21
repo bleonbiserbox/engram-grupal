@@ -90,6 +90,10 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   puede escribir, responde 503 y no se ejecuta; en las lecturas, el fallo solo avisa en el log. La retención
   (propuesta: 12 meses) y el respaldo del registro los decide la empresa (#8); no hay rotación automática
   ni encadenado de hashes.
+- **`ENGRAM_HTTP_TOKEN` es a propósito.** La pasarela lo genera al azar en cada arranque y nunca lo envía:
+  así `DELETE /sessions|observations|prompts`, `GET /export` y `POST /import` de engram quedan cerrados (401)
+  para todos, incluida la pasarela. El borrado pasa solo por el puente MCP, con sus permisos y su registro, y
+  no hay exportación ni importación por HTTP. `test.py` falla si alguien lo quita.
 - `serve --deny a,b` quita herramientas de toda la instancia. La corporativa arranca sin
   `mem_search_prompts`, `mem_save_prompt` ni `mem_capture_passive`, para que los prompts de las personas no
   queden guardados.
