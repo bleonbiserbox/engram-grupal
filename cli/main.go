@@ -167,6 +167,9 @@ func api(c config, method, path string, params url.Values, body, out any) error 
 		return fmt.Errorf("no se pudo conectar: %w", err)
 	}
 	defer resp.Body.Close()
+	if left := resp.Header.Get("X-Key-Days-Left"); left != "" {
+		fmt.Fprintf(os.Stderr, "aviso: tu clave vence en %s día(s); pide una nueva a un admin (key rotate)\n", left)
+	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -143,16 +143,49 @@ def parse_projects(projects, role):
     return projects
 
 
-def add_key(data, name, role, projects=None):
+def parse_expires(text, role):
+    """Fecha de vencimiento (ISO) a partir de `90d`; `never` (None) solo para admin."""
+    if text == "never":
+        if role != "admin":
+            raise ValueError("solo una clave admin puede no vencer")
+        return None
+    match = re.fullmatch(r"(\d{1,4})d", text or "")
+    if not match or not 0 < int(match[1]) <= 3650:
+        raise ValueError("vencimiento: un plazo como 90d (1 a 3650 días)" + (", o never para admin" if role == "admin" else ""))
+    return (date.today() + timedelta(days=int(match[1]))).isoformat()
+
+
+def days_left(entry):
+    """Días que le quedan a la clave; None si no vence. Negativo = vencida."""
+    expires = entry.get("expires")
+    return None if not expires else (date.fromisoformat(expires) - date.today()).days
+
+
+def add_key(data, name, role, projects=None, expires="90d"):
     """`projects` es obligatorio salvo para admin; ["*"] solo si se pide de forma explícita."""
     if not NAME.fullmatch(name) or role not in ROLES:
         raise ValueError("nombre: a-z 0-9 _ - ; rol: " + ", ".join(ROLES))
     projects = parse_projects(projects, role)
+    expires = parse_expires(expires, role)
     keys = load_keys(data)
     if name in keys:
         raise ValueError(f"ya existe la clave de {name}; revócala primero")
     key = secrets.token_urlsafe(32)
-    keys[name] = {"hash": digest(key), "role": role, "projects": projects}
+    keys[name] = {"hash": digest(key), "role": role, "projects": projects,
+                  "created": date.today().isoformat(), "expires": expires}
+    save_keys(data, keys)
+    return key
+
+
+def rotate_key(data, name, expires="90d"):
+    """Clave nueva con el mismo rol y proyectos; la anterior deja de servir al instante."""
+    keys = load_keys(data)
+    if name not in keys:
+        raise ValueError(f"no existe la clave de {name}")
+    entry = keys[name]
+    key = secrets.token_urlsafe(32)
+    keys[name] = {**entry, "hash": digest(key), "created": date.today().isoformat(),
+                  "expires": parse_expires(expires, entry["role"])}
     save_keys(data, keys)
     return key
 
@@ -263,6 +296,8 @@ class App:
         self.audit_lock = threading.Lock()
         self.limits = Limiter(parse_rate(rate_limit), 20)
         self.trusted = parse_networks(",".join(trusted_proxies)) if trusted_proxies else []
+        self.used = {}  # último uso por clave; se vuelca a keys-usage.json cada 5 minutos, no en cada petición
+        self.flushed = 0.0
         self.default_project = default_project
         self.mcp = mcp
         self.dashboard = dashboard
@@ -289,8 +324,32 @@ class App:
             hashed = digest(key.strip())
             for name, entry in load_keys(self.data).items():  # se relee: revocar no exige reiniciar
                 if hmac.compare_digest(hashed, entry["hash"]):
+                    left = days_left(entry)
+                    if left is not None and left < 0:
+                        raise ApiError(401, f"clave vencida; pide a un admin que ejecute `key rotate {name}`")
+                    self.touch(name)
                     return name, entry["role"]
         raise ApiError(401, "clave inválida o ausente")
+
+    def touch(self, name):
+        self.used[name] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime())
+        if time.time() - self.flushed > 300:
+            self.flush_usage()
+
+    def flush_usage(self):
+        self.flushed = time.time()
+        path = self.data / "keys-usage.json"
+        try:
+            known = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps({**known, **self.used}, indent=2), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError as error:  # un fallo aquí no debe tumbar la petición
+            print(f"aviso: no se pudo guardar keys-usage.json: {error}", file=sys.stderr, flush=True)
 
     def permits(self, role, name):
         return allowed(role, name) and name not in self.deny
@@ -634,6 +693,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if getattr(self, "key_days", None) is not None and self.key_days <= 7:
+            self.send_header("X-Key-Days-Left", str(self.key_days))
         for header, value in extra:
             self.send_header(header, value)
         self.end_headers()
@@ -703,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError:
             app.limits.fail(ip)
             raise
+        self.key_days = days_left(load_keys(app.data).get(user, {}))
         wait = app.limits.take(user)
         if wait:
             app.audit_after(user, role, "limite", {}, "rechazada 429")
@@ -810,12 +872,14 @@ def main():
     serve.add_argument("--trusted-proxy", default="",
                        help="redes (CIDR, separadas por comas) cuyo X-Forwarded-For se acepta, p. ej. la de Caddy")
     key = commands.add_parser("key", help="gestionar claves")
-    key.add_argument("action", choices=("add", "revoke", "list", "projects"))
+    key.add_argument("action", choices=("add", "revoke", "list", "projects", "rotate"))
     key.add_argument("name", nargs="?")
     key.add_argument("role", nargs="?", default="read",
                      help="rol; con `key projects NOMBRE a,b` aquí van los proyectos")
     key.add_argument("--projects", help="proyectos permitidos, separados por comas, o * para todos "
                                         "(obligatorio salvo en admin)")
+    key.add_argument("--expires", default="90d",
+                     help="vencimiento de la clave: 90d, 180d... o never (solo admin); por defecto 90d")
     copy = commands.add_parser("backup", help="copiar la base de forma segura")
     copy.add_argument("target", type=Path)
     for sub in (serve, key, copy):
@@ -828,12 +892,20 @@ def main():
         elif args.command == "key":
             keys = load_keys(args.data)
             if args.action == "list":
+                try:
+                    usage = json.loads((args.data / "keys-usage.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    usage = {}
                 for name, entry in keys.items():
-                    print(name, entry["role"], ",".join(entry.get("projects") or ["(ninguno)"]))
+                    print(name, entry["role"], ",".join(entry.get("projects") or ["(ninguno)"]),
+                          "vence " + (entry.get("expires") or "nunca"),
+                          "último uso " + usage.get(name, "sin registro"))
             elif not args.name:
                 parser.error("falta el nombre")
             elif args.action == "add":
-                print(add_key(args.data, args.name, args.role, args.projects))
+                print(add_key(args.data, args.name, args.role, args.projects, args.expires))
+            elif args.action == "rotate":
+                print(rotate_key(args.data, args.name, args.expires))
             elif args.action == "projects":
                 set_projects(args.data, args.name, args.role)
             elif keys.pop(args.name, None):
@@ -849,6 +921,10 @@ def main():
             if sin:
                 print("aviso: claves sin proyectos (no ven nada hasta `key projects NOMBRE a,b`): "
                       + ", ".join(sin), file=sys.stderr, flush=True)
+            sin = [n for n, e in load_keys(args.data).items() if e["role"] != "admin" and not e.get("expires")]
+            if sin:
+                print("aviso: claves sin vencimiento (`key rotate NOMBRE` les pone uno): " + ", ".join(sin),
+                      file=sys.stderr, flush=True)
             app = App(args.data, args.default_project, args.mcp, args.dashboard, deny, args.rate_limit,
                       [n for n in args.trusted_proxy.split(",") if n.strip()])
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
