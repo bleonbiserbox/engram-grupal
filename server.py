@@ -317,6 +317,16 @@ class App:
         self.bridge.close()
         self.engram.close()
 
+    def health(self):
+        """Problemas que impiden servir. El puente MCP no cuenta: se relanza solo en la siguiente llamada."""
+        if self.engram.process.poll() is not None:
+            return ["engram serve terminó"]
+        try:
+            self.engram.opener.open(self.engram.base + "/health", timeout=2).close()
+        except (URLError, OSError):
+            return ["engram serve no responde"]
+        return []
+
     def session(self, user, project):
         """Registra el proyecto (engram solo acepta proyectos con contexto conocido) y devuelve la sesión del día."""
         session = f"api-{user}-{project}-{date.today():%Y%m%d}"
@@ -770,7 +780,9 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if method == "GET" and path == "/health":
-            return self.send(200, {"status": "ok"})
+            problems = app.health()
+            return self.send(503, {"status": "error", "problemas": problems}) if problems \
+                else self.send(200, {"status": "ok"})
         if method == "GET" and path == "/cli-auth":  # página de `engram-cli auth`; no da acceso por sí sola
             csp = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                    "form-action http://127.0.0.1:*; frame-ancestors 'none'")
@@ -886,6 +898,15 @@ def backup(data, target):
         source.close()
 
 
+def watch_engram(app):
+    """Si engram serve muere, la pasarela sale: Docker (restart: unless-stopped) levanta el contenedor entero."""
+    while True:
+        time.sleep(10)
+        if app.engram.process.poll() is not None:
+            print("engram serve terminó; salgo para que me reinicien", file=sys.stderr, flush=True)
+            os._exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -956,6 +977,7 @@ def main():
             app = App(args.data, args.default_project, args.mcp, args.dashboard, deny, args.rate_limit,
                       [n for n in args.trusted_proxy.split(",") if n.strip()])
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+            threading.Thread(target=watch_engram, args=(app,), daemon=True).start()
             try:
                 server = make_server(app, args.host, args.port)
                 print(f"escuchando en http://{args.host}:{args.port}", flush=True)

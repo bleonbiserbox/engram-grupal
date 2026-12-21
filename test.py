@@ -168,6 +168,11 @@ def check_keys(root):
         server.add_key(data, "jefe", "admin", None, "never")
         assert server.load_keys(data)["jefe"]["expires"] is None
         assert request(base, "/api/me", key)[1]["name"] == "ana"
+        assert request(base, "/health") == (200, {"status": "ok"})
+        app.engram.process.terminate()  # #10: /health mira engram serve de verdad
+        app.engram.process.wait(timeout=10)
+        status, body = request(base, "/health")
+        assert status == 503 and body["status"] == "error" and "engram" in body["problemas"][0], (status, body)
         assert "X-Key-Days-Left" not in raw(base, "/api/me", key)[1], "sin aviso mientras queda tiempo"
 
         def set_expiry(days):
