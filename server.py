@@ -109,13 +109,27 @@ def save_keys(data, keys):
     os.replace(tmp, data / "keys.json")
 
 
-def add_key(data, name, role, projects=None):
-    """`projects`: lista de proyectos permitidos, o None / ["*"] para todos."""
-    projects = ["*"] if not projects else list(projects)
-    if not NAME.fullmatch(name) or role not in ROLES:
-        raise ValueError("nombre: a-z 0-9 _ - ; rol: " + ", ".join(ROLES))
+def parse_projects(projects, role):
+    """Lista de proyectos permitidos. Sin lista explícita no hay acceso; solo admin puede omitirla (= todos)."""
+    if isinstance(projects, str):
+        projects = projects.split(",")
+    projects = [p.strip() for p in projects or [] if p and p.strip()]
+    if not projects:
+        if role == "admin":
+            return ["*"]
+        raise ValueError("indica los proyectos: --projects a,b (o --projects '*' para todos)")
+    if "*" in projects and len(projects) > 1:
+        raise ValueError("'*' va solo: significa todos los proyectos")
     if projects != ["*"] and not all(NAME.fullmatch(p) for p in projects):
         raise ValueError("proyectos: a-z 0-9 _ - separados por comas, o * para todos")
+    return projects
+
+
+def add_key(data, name, role, projects=None):
+    """`projects` es obligatorio salvo para admin; ["*"] solo si se pide de forma explícita."""
+    if not NAME.fullmatch(name) or role not in ROLES:
+        raise ValueError("nombre: a-z 0-9 _ - ; rol: " + ", ".join(ROLES))
+    projects = parse_projects(projects, role)
     keys = load_keys(data)
     if name in keys:
         raise ValueError(f"ya existe la clave de {name}; revócala primero")
@@ -123,6 +137,15 @@ def add_key(data, name, role, projects=None):
     keys[name] = {"hash": digest(key), "role": role, "projects": projects}
     save_keys(data, keys)
     return key
+
+
+def set_projects(data, name, projects):
+    """Cambia los proyectos de una clave existente sin revocarla (migración de claves antiguas)."""
+    keys = load_keys(data)
+    if name not in keys:
+        raise ValueError(f"no existe la clave de {name}")
+    keys[name]["projects"] = parse_projects(projects, keys[name]["role"])
+    save_keys(data, keys)
 
 
 class Engram:
@@ -249,9 +272,17 @@ class App:
         return allowed(role, name) and name not in self.deny
 
     def scope(self, user):
-        """Proyectos que puede ver la clave; None = todos."""
-        projects = (load_keys(self.data).get(user) or {}).get("projects") or ["*"]
-        return None if "*" in projects else set(projects)
+        """Proyectos que puede ver la clave; None = todos. Sin lista, un rol que no es admin no ve ninguno."""
+        entry = load_keys(self.data).get(user)
+        if entry is None:
+            raise ApiError(401, "clave inválida o ausente")
+        projects = entry.get("projects") or []
+        if "*" in projects or (not projects and entry["role"] == "admin"):
+            return None
+        if not projects:
+            raise ApiError(403, "tu clave no tiene proyectos asignados; pide a un admin que ejecute "
+                                f"`key projects {user} a,b`")
+        return set(projects)
 
     def check_project(self, user, project):
         scope = self.scope(user)
@@ -655,9 +686,10 @@ def main():
     serve.add_argument("--dashboard", action="store_true")
     serve.add_argument("--deny", default="", help="herramientas que no se ofrecen, separadas por comas")
     key = commands.add_parser("key", help="gestionar claves")
-    key.add_argument("action", choices=("add", "revoke", "list"))
+    key.add_argument("action", choices=("add", "revoke", "list", "projects"))
     key.add_argument("name", nargs="?")
-    key.add_argument("role", nargs="?", default="read")
+    key.add_argument("role", nargs="?", default="read",
+                     help="rol; con `key projects NOMBRE a,b` aquí van los proyectos")
     key.add_argument("--projects", help="proyectos permitidos, separados por comas, o * para todos "
                                         "(obligatorio salvo en admin)")
     copy = commands.add_parser("backup", help="copiar la base de forma segura")
@@ -673,13 +705,13 @@ def main():
             keys = load_keys(args.data)
             if args.action == "list":
                 for name, entry in keys.items():
-                    print(name, entry["role"], ",".join(entry.get("projects") or ["*"]))
+                    print(name, entry["role"], ",".join(entry.get("projects") or ["(ninguno)"]))
             elif not args.name:
                 parser.error("falta el nombre")
             elif args.action == "add":
-                if args.projects is None and args.role != "admin":
-                    raise ValueError("indica --projects a,b (o --projects '*' para todos los proyectos)")
-                print(add_key(args.data, args.name, args.role, args.projects.split(",") if args.projects else None))
+                print(add_key(args.data, args.name, args.role, args.projects))
+            elif args.action == "projects":
+                set_projects(args.data, args.name, args.role)
             elif keys.pop(args.name, None):
                 save_keys(args.data, keys)
             else:
@@ -689,6 +721,10 @@ def main():
             unknown = [t for t in deny if t not in KNOWN]
             if unknown:
                 raise ValueError("--deny: herramientas desconocidas: " + ", ".join(unknown))
+            sin = [n for n, e in load_keys(args.data).items() if e["role"] != "admin" and not e.get("projects")]
+            if sin:
+                print("aviso: claves sin proyectos (no ven nada hasta `key projects NOMBRE a,b`): "
+                      + ", ".join(sin), file=sys.stderr, flush=True)
             app = App(args.data, args.default_project, args.mcp, args.dashboard, deny)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
             try:

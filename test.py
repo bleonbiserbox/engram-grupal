@@ -60,10 +60,10 @@ def main():
 
 
 def check(root, dev, corp):
-    writer = server.add_key(root / "dev", "ana", "write")
-    other = server.add_key(root / "dev", "luis", "write")
-    reader = server.add_key(root / "dev", "eva", "read")
-    admin = server.add_key(root / "corp", "marta", "write")
+    writer = server.add_key(root / "dev", "ana", "write", ["*"])
+    other = server.add_key(root / "dev", "luis", "write", ["*"])
+    reader = server.add_key(root / "dev", "eva", "read", ["*"])
+    admin = server.add_key(root / "corp", "marta", "write", ["*"])
 
     # autenticación y permisos
     assert request(dev, "/api/recent")[0] == 401
@@ -119,7 +119,7 @@ def check(root, dev, corp):
 
     # herramientas oficiales de engram por el puente, con permisos por rol (read 9, write 23, admin 27)
     boss = server.add_key(root / "corp", "jefe", "admin")
-    viewer = server.add_key(root / "corp", "lector", "read")
+    viewer = server.add_key(root / "corp", "lector", "read", ["*"])
     tools = {key: request(corp, "/api/tools", key)[1] for key in (viewer, admin, boss)}
     assert [len(tools[k]) for k in (viewer, admin, boss)] == [9, 23, 27]
     assert all(not {"cwd", "directory"} & set(t["input_schema"].get("properties", {})) for t in tools[boss])
@@ -201,6 +201,34 @@ def check(root, dev, corp):
     assert all("content" not in a for a in audit), "el registro no copia contenido nuevo"
     status, _ = request(dev, "/api/tools/mem_save_prompt", writer, {"content": "hola"})
     assert status == 403, "prompts bloqueados en esta instancia (--deny)"
+
+    # cerrado por defecto: sin lista explícita de proyectos no hay acceso (#2)
+    here = Path(__file__).resolve().parent
+    for bad in ("", " , ", None):
+        try:
+            server.add_key(root / "vacia", "x", "read", bad)
+            raise AssertionError(f"add_key aceptó projects={bad!r}")
+        except ValueError:
+            pass
+    assert not (root / "vacia" / "keys.json").exists()
+    for flag in (["--projects", ""], ["--projects", " , "], []):
+        done = subprocess.run([sys.executable, str(here / "server.py"), "key", "add", "x", "contribuir", *flag,
+                               "--data", str(root / "vacia")], capture_output=True)
+        assert done.returncode != 0 and not (root / "vacia" / "keys.json").exists(), (flag, done)
+    keys = server.load_keys(root / "corp")
+    keys["vieja"] = {"hash": server.digest("clave-vieja"), "role": "read"}  # creada antes de `projects`
+    keys["vacia"] = {"hash": server.digest("clave-vacia"), "role": "write", "projects": []}
+    keys["jefa"] = {"hash": server.digest("clave-jefa"), "role": "admin"}
+    server.save_keys(root / "corp", keys)
+    for old in ("clave-vieja", "clave-vacia"):
+        assert request(corp, "/api/search?q=salarial", old)[0] == 403
+        assert request(corp, "/api/recent", old)[0] == 403
+        assert request(corp, f"/api/observations/{rid}", old)[0] == 403
+        assert tool(old, "mem_search", query="salarial")[0] == 403
+    assert request(corp, "/api/search?q=salarial", "clave-jefa")[1], "admin antiguo sin projects sigue viendo todo"
+    server.set_projects(root / "corp", "vieja", "contabilidad")
+    assert [m["project"] for m in request(corp, "/api/recent", "clave-vieja")[1]] == ["contabilidad"]
+    assert request(corp, f"/api/observations/{rid}", "clave-vieja")[0] == 404
 
     # las dos bases están separadas
     assert request(corp, "/api/search?q=token", admin) == (200, [])
