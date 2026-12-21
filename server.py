@@ -316,11 +316,6 @@ class App:
         if scope is not None and project not in scope:
             raise ApiError(403, f"tu clave no tiene acceso al proyecto {project}")
 
-    def check_observation(self, user, ident):
-        """Una clave acotada no distingue «no existe» de «es de otro proyecto»."""
-        if self.scope(user) is not None:
-            self.check_visible(user, self.get(ident))
-
     def check_visible(self, user, memory):
         scope = self.scope(user)
         if scope is not None and memory["project"] not in scope:
@@ -509,7 +504,7 @@ class App:
             for field in ("project", "expected_project"):
                 if args.get(field):
                     self.check_project(user, args[field])
-            if not args.get("project") and name not in OWN_SCOPE:
+            if not args.get("project") and (name not in OWN_SCOPE or name == "mem_session_start"):
                 self.check_project(user, self.default_project)  # sin proyecto, engram usa el de la instancia
         if name == "mem_update" and isinstance(args.get("topic_key"), str):
             args["topic_key"] = self.own_topic(user, role, args["topic_key"])
@@ -539,9 +534,13 @@ class App:
         if name in native:
             return json.dumps(native[name](), ensure_ascii=False), False
         args = {k: v for k, v in args.items() if k not in LOCAL_ONLY}
-        project = args.get("project") or self.default_project
+        scope = self.scope(user)
+        project = args.get("project") or args.get("expected_project") or self.default_project
         if not isinstance(project, str) or not NAME.fullmatch(project):
             raise ApiError(400, "proyecto inválido (a-z 0-9 _ -)")
+        if scope is not None and project not in scope and name in OBSERVATION_TOOLS:
+            # herramientas por id sin proyecto: la sesión va al de la memoria (guard() ya comprobó que es suyo)
+            project = self.get(next(args[k] for k in OBSERVATION_ARGS if args.get(k) is not None))["project"]
         if name == "mem_session_start":  # engram lo deduce del directorio del servidor; aquí se elige
             ident = args.get("id")
             if not isinstance(ident, str) or not 0 < len(ident) <= 120:
@@ -555,7 +554,7 @@ class App:
             return json.dumps({"result": f'Session "{ident}" started for project "{project}"',
                                "project": project}), False
         mine = self.session(user, project)
-        if project != self.default_project:
+        if project != self.default_project and (scope is None or self.default_project in scope):
             self.session(user, self.default_project)  # las herramientas sin proyecto usan el de la instancia
         if name in SESSION_TOOLS and not args.get("session_id"):
             # engram las ata a la sesión activa del proyecto; con varias usuarias activas fallan o caen en otro proyecto

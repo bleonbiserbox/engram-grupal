@@ -216,9 +216,8 @@ docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 - El contenido puede ser falso aunque pase la validación: solo se controla quién escribe y con qué forma.
 - Una clave con `*` lee todos los proyectos de su instancia; sin lista de proyectos no lee ninguno.
 - No hay límite de peticiones por clave, cifrado de respaldos, OAuth para Claude Team/Enterprise ni
-  cola de aprobación; ver la auditoría externa (`AUDITORIA-engram-grupal.md`).
-- Una clave `write` puede reescribir memorias ajenas con `mem_update`, y una `admin` borrar o fusionar
-  proyectos. Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
+  cola de aprobación; ver el índice de la auditoría externa: https://github.com/bleonbiserbox/engram-grupal/issues/1
+- Una `admin` puede editar, borrar o fusionar lo de cualquiera (una `write` solo edita lo suyo). Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
 - Sin límite de intentos por clave.
 - Las llamadas a las herramientas oficiales se serializan en un solo proceso `engram mcp` por instancia.
 - No se probó con muchos usuarios a la vez.
