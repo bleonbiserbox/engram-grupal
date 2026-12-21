@@ -1,20 +1,25 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/term"
 )
 
 type authResult struct {
@@ -90,6 +95,57 @@ func openBrowser(target string) error {
 	default:
 		return exec.Command("xdg-open", target).Start()
 	}
+}
+
+// readKey lee una clave de una línea (de una tubería: `echo $CLAVE | engram-cli auth --terminal`).
+func readKey(r io.Reader, prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no llegó ninguna clave")
+	}
+	key := strings.TrimSpace(line)
+	if key == "" {
+		return "", errors.New("la clave está vacía")
+	}
+	return key, nil
+}
+
+// runTerminalAuth pide la clave en la terminal, sin eco, y la guarda si el servicio la acepta. Funciona por SSH.
+func runTerminalAuth(base, ca string) error {
+	var key string
+	var err error
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprint(os.Stderr, "Clave (no se muestra): ")
+		var raw []byte
+		raw, err = term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		key = strings.TrimSpace(string(raw))
+		if err == nil && key == "" {
+			err = errors.New("la clave está vacía")
+		}
+	} else {
+		key, err = readKey(os.Stdin, "")
+	}
+	if err != nil {
+		return err
+	}
+	var me struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if err := api(config{URL: base, Key: key, CA: ca}, "GET", "/api/me", nil, nil, &me); err != nil {
+		hint := ""
+		if strings.Contains(err.Error(), "certificate") {
+			hint = "\nSi el servicio usa un certificado propio, repite con --ca ruta\\ca.crt"
+		}
+		return fmt.Errorf("no se pudo verificar la clave: %w%s", err, hint)
+	}
+	if err := saveConfig(config{URL: base, Key: key, CA: ca}); err != nil {
+		return fmt.Errorf("conectado, pero no se pudo guardar la sesión: %w", err)
+	}
+	fmt.Printf("Conectado como %s (%s).\n", me.Name, me.Role)
+	return nil
 }
 
 func runAuth(base, ca string, open bool) error {
