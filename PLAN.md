@@ -264,6 +264,14 @@ python test.py                                                        # necesita
 docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
 ```
 
+## Módulos de la pasarela
+
+Ningún archivo de Python pasa de 400 líneas. `server.py`: arranque, `App` y la línea de comandos. `acl.py`: claves
+(autenticar), alcance por proyecto, propiedad de las memorias y filtro previo (`guard`). `audit.py`: registro.
+`tools.py`: herramientas, ejecución y JSON-RPC de MCP. `web.py`: rutas HTTP. `engram.py`: `engram serve` propio y
+la forma pública de una memoria. `keys.py`: alta, rotación y vencimiento. `sensitive.py`: filtro de secretos.
+`backup.py`: respaldo y restauración. `bridge.py` y `limits.py`: puente MCP y límite de peticiones.
+
 ## Plantillas y tokens
 
 `plantillas/AGENTS.md` y `plantillas/CLAUDE.md` son el bloque fijo que cada sesión carga: unas 15 líneas con
