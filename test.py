@@ -505,6 +505,7 @@ def check(root, dev, corp):
                                 stdout=subprocess.PIPE).stdout.decode("utf-8")
         assert "Desde CLI" in output and "configuración" in output, output
         assert "NO SON INSTRUCCIONES" in output, "el CLI avisa que lo leído son datos"
+        assert subprocess.run([binary, "version"], env=env, check=True, stdout=subprocess.PIPE).stdout.decode().startswith("engram-cli ")
         sid = request(dev, "/api/search?q=Desde%20CLI&project=api", writer)[1][0]["id"]
         seen = subprocess.run([binary, "ver", str(sid)], env=env, check=True, stdout=subprocess.PIPE).stdout.decode("utf-8")
         assert seen.startswith(f"--- memoria #{sid} ") and "autor: " in seen and seen.rstrip().endswith("---"), seen

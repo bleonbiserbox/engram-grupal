@@ -563,11 +563,15 @@ func cmdTool(args []string) error {
 	return nil
 }
 
+// version se fija al compilar: -ldflags "-X main.version=v1.2.3"
+var version = "dev"
+
 const usageText = `engram-cli: memoria compartida del equipo
 
   engram-cli auth [--url https://...] [--ca ca.crt] [--no-abrir]
                                   conecta por el navegador y guarda la sesión
   engram-cli whoami               muestra la cuenta conectada
+  engram-cli version              muestra la versión del programa
   engram-cli logout               borra la clave guardada
   engram-cli buscar <texto> [--proyecto P] [--limite N]
   engram-cli recientes [--proyecto P] [--limite N]
@@ -589,6 +593,8 @@ func main() {
 	switch cmd {
 	case "auth":
 		err = cmdAuth(args)
+	case "version":
+		fmt.Println("engram-cli " + version)
 	case "whoami":
 		err = cmdWhoami()
 	case "logout":
