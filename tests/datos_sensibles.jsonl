@@ -1,0 +1,39 @@
+{"text": "Empleado Juan C.C. 1.098.765.432", "category": "cédula"}
+{"text": "Empleado Juan CC 1098765432", "category": "cédula"}
+{"text": "documento 1098765432 de Juan", "category": "cédula"}
+{"text": "cédula de ciudadanía: 52.123.456", "category": "cédula"}
+{"text": "T.I. 1098765432 del estudiante", "category": "cédula"}
+{"text": "Identificación 1098765432", "category": "cédula"}
+{"text": "Pagar a Ferreteria SAS NIT 900.123.456-7 el lunes", "category": "NIT"}
+{"text": "nit:900123456", "category": "NIT"}
+{"text": "N I T 900123456", "category": "NIT"}
+{"text": "N.I.T. 900.123.456-7", "category": "NIT"}
+{"text": "la clave del wifi es Sup3rS3cret!", "category": "contraseña o secreto asignado"}
+{"text": "contraseña: Abc12345", "category": "contraseña o secreto asignado"}
+{"text": "password=Sup3rS3cret!", "category": "contraseña o secreto asignado"}
+{"text": "la contraseña quedó en Xk9#mPq2vL", "category": "contraseña o secreto asignado"}
+{"text": "conexion postgres://app:Sup3rS3cret@db:5432/x", "category": "cadena de conexión con contraseña"}
+{"text": "tarjeta 4111 1111 1111 1111", "category": "número de tarjeta"}
+{"text": "Visa 4012888888881881", "category": "número de tarjeta"}
+{"text": "Amex 378282246310005", "category": "número de tarjeta"}
+{"text": "mastercard 5555555555554444", "category": "número de tarjeta"}
+{"text": "pago con 5105105105105100", "category": "número de tarjeta"}
+{"text": "débito 6011111111111117", "category": "número de tarjeta"}
+{"text": "clave AKIAIOSFODNN7EXAMPLE de AWS", "category": "clave de AWS"}
+{"text": "-----BEGIN RSA PRIVATE KEY-----", "category": "clave privada"}
+{"text": "la clave es entender el flujo", "category": null}
+{"text": "clave primaria compuesta por id y fecha", "category": null}
+{"text": "contraseña olvidada, restablecer desde el portal", "category": null}
+{"text": "clave foránea fk_usuario_2 en la tabla pedidos", "category": null}
+{"text": "Se facturó la orden 123456 el 2026-12-21", "category": null}
+{"text": "referencia de pago 9876543210123450", "category": null}
+{"text": "El token de acceso expira en 15 minutos", "category": null}
+{"text": "documento de diseño v2 aprobado", "category": null}
+{"text": "La cédula es un requisito del contrato", "category": null}
+{"text": "el NIT de la empresa es un dato público", "category": null}
+{"text": "ticket 45678 cerrado por soporte", "category": null}
+{"text": "Reunión a las 10:30 en la sala 4", "category": null}
+{"text": "versión 3.8.0 de engram con 27 herramientas", "category": null}
+{"text": "puerto 8444 del servicio de pagos", "category": null}
+{"text": "el cierre mensual vence el día 25 y la nómina el 30", "category": null}
+{"text": "factura electrónica 2026-001234 emitida", "category": null}

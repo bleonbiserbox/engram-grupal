@@ -89,6 +89,19 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.8, por MCP y por `eng
   tarjetas (Luhn) y cédula o NIT. Solo se salta lo que no se guarda: ids, `limit`, `project`,
   `expected_project`, `session_id` y `query`. Es un filtro de patrones, no una garantía: un secreto partido
   en varias ediciones no se detecta.
+  - Calibración medida con `tests/datos_sensibles.jsonl` (39 casos **sintéticos**, no datos reales de la empresa):
+    0 desajustes. Tarjetas: 15 o 16 dígitos con prefijo de emisor y Luhn, o 13 a 19 con una palabra de contexto
+    (tarjeta, visa…); 0,72 % de falsos positivos sobre 10 000 números aleatorios de 13 a 19 dígitos (antes 9,63 %).
+    Cédula: `CC`, `C.C.`, `cédula`, `documento`, `identificación`, `T.I.`, `C.E.` seguidos de 6 a 10 dígitos.
+    Contraseña en prosa: `clave`/`contraseña`/`password` y, a 20 caracteres o menos, un valor de 8+ con 3 de 4
+    clases (minúscula, mayúscula, dígito, símbolo); «la clave es entender el flujo» pasa.
+  - **NIT y cédula: la empresa decide** (decisión 3 del índice #1). Hoy se bloquean ambos. Un `rules.json` en la
+    carpeta de datos deja pasar categorías: `{"nit": false}` (también `cedula`, `tarjeta`); se relee en cada
+    petición. Las claves, tokens, contraseñas y cadenas de conexión no se pueden desactivar.
+  - `server.py scan --data /data` lista, solo lectura, `observación|prompt ID categoría` de lo que ya está
+    guardado, sin contenido, para limpiar lo que entró antes del filtro.
+  - Límites: no cubre teléfonos, correos ni nombres; una contraseña a más de 20 caracteres de la palabra «clave»
+    no se ve; `fk_usuario_2` pasa, pero `clave de API-REST-v2!` podría frenarse.
 - **Auditoría:** `<datos>/audit/AAAA-MM-DD.jsonl` (un archivo por día, permisos 0600) anota fecha, persona,
   rol, herramienta, proyecto, ids y resultado de cada llamada, también las lecturas por REST (`api_search`,
   `api_recent`, `api_get`, `api_stats`, con los ids devueltos) y el id que crea `mem_save`. **Nunca guarda
