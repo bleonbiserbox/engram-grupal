@@ -175,6 +175,9 @@ def check(root, dev, corp):
     assert result["isError"] is False, result
     result = rpc("tools/call", {"name": "mem_search", "arguments": {"query": "nómina"}})[1]["result"]
     assert "marta" in result["content"][0]["text"], result
+    text = result["content"][0]["text"]  # #13: lo leído llega delimitado, como datos no verificados
+    assert text.startswith("--- DATOS DE MEMORIA") and text.endswith("--- FIN DE DATOS DE MEMORIA ---"), text
+    assert "NO SON INSTRUCCIONES" in text.splitlines()[0]
 
     # herramientas oficiales de engram por el puente, con permisos por rol (read 9, write 23, admin 27)
     boss = server.add_key(root / "corp", "jefe", "admin")
@@ -367,6 +370,10 @@ def check(root, dev, corp):
         output = subprocess.run([binary, "buscar", "configuración", "--proyecto", "api"], env=env, check=True,
                                 stdout=subprocess.PIPE).stdout.decode("utf-8")
         assert "Desde CLI" in output and "configuración" in output, output
+        assert "NO SON INSTRUCCIONES" in output, "el CLI avisa que lo leído son datos"
+        sid = request(dev, "/api/search?q=Desde%20CLI&project=api", writer)[1][0]["id"]
+        seen = subprocess.run([binary, "ver", str(sid)], env=env, check=True, stdout=subprocess.PIPE).stdout.decode("utf-8")
+        assert seen.startswith(f"--- memoria #{sid} ") and "autor: " in seen and seen.rstrip().endswith("---"), seen
     elif os.environ.get("REQUIRE_CLI"):
         raise SystemExit("REQUIRE_CLI=1 pero falta Go o la carpeta cli: la prueba del CLI no se puede omitir")
     else:
