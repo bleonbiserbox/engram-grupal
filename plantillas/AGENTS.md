@@ -175,7 +175,7 @@ minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` has
   fusionar proyectos. No hay deshacer. El borrado normal es lógico (la memoria deja de aparecer, pero
   sigue en la base y solo quien administre el servidor puede recuperarla); `hard_delete` la elimina del todo.
 - **Una clave puede estar limitada a ciertos proyectos.** Si pides otro responde 403 o «no existe la
-  memoria». Una clave sin límite lee todos los proyectos de la instancia: no uses la memoria para
+  memoria». Una clave con `*` lee todos los proyectos de la instancia: no uses la memoria para
   información que solo deba ver una parte del equipo.
 - **El servidor rechaza (422) lo que parece un secreto o un dato sensible** (claves, tokens, contraseñas,
   tarjetas, cédulas). Si pasa, no lo reformules para esquivarlo: quítalo.

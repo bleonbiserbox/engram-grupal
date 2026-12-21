@@ -46,4 +46,4 @@ Estas reglas ya están en `AGENTS.md`; aquí se repiten porque son las que más 
 - La búsqueda es literal (exige todas las palabras, sin plurales ni derivados): prueba con una o dos
   palabras sueltas antes de concluir que no hay nada.
 - El autor solo es fiable en lo creado con `guardar` / `mem_save`.
-- Todas las claves de una instancia leen todos los proyectos: no guardes información restringida.
+- Una clave con `*` lee todos los proyectos de la instancia: no guardes información restringida.
