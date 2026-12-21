@@ -1,0 +1,6 @@
+data/
+.env
+*.db
+__pycache__/
+cli/dist/
+caddy-root.crt

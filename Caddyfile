@@ -1,0 +1,7 @@
+{$DEV_ADDRESS} {
+	reverse_proxy dev:8000
+}
+
+{$CORP_ADDRESS} {
+	reverse_proxy corp:8000
+}

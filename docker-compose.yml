@@ -1,0 +1,36 @@
+x-engram: &engram
+  build: .
+  image: engram-equipo:local
+  restart: unless-stopped
+
+services:
+  dev:
+    <<: *engram
+    command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "8000", "--default-project", "general"]
+    volumes: ["dev-data:/data"]
+
+  corp:
+    <<: *engram
+    command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "8000", "--default-project", "administracion", "--mcp", "--dashboard"]
+    volumes: ["corp-data:/data"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [dev, corp]
+    environment:
+      DEV_ADDRESS: ${DEV_ADDRESS:-https://localhost:8443}
+      CORP_ADDRESS: ${CORP_ADDRESS:-https://localhost:8444}
+    ports:
+      - "${BIND:-127.0.0.1}:8443:8443"
+      - "${BIND:-127.0.0.1}:8444:8444"
+      - "${BIND:-127.0.0.1}:${PUERTO_HTTP:-8080}:80"
+      - "${BIND:-127.0.0.1}:${PUERTO_HTTPS:-9443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  dev-data:
+  corp-data:
+  caddy-data:

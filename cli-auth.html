@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conectar engram-cli</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f5f5f4; color: #1c1917; margin: 0; }
+  main { max-width: 26rem; margin: 5rem auto; padding: 2rem; background: #fff; border-radius: .75rem; box-shadow: 0 1px 6px #0002; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  p { color: #57534e; line-height: 1.4; }
+  label { display: block; font-weight: 600; margin: 1.25rem 0 .35rem; }
+  input { width: 100%; box-sizing: border-box; padding: .6rem; font-size: 1rem; border: 1px solid #a8a29e; border-radius: .4rem; }
+  button { margin-top: 1rem; padding: .6rem 1.2rem; font-size: 1rem; border: 0; border-radius: .4rem; background: #1c1917; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #msg { min-height: 1.4em; margin-top: 1rem; }
+  #msg.error { color: #b91c1c; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Conectar engram-cli</h1>
+  <p>Escribe tu clave API. Solo se envía a este servicio para comprobarla y a tu propio equipo (127.0.0.1) para guardarla.</p>
+  <form id="login">
+    <label for="key">Clave API</label>
+    <input id="key" type="password" autocomplete="off" autofocus required>
+    <button id="send" type="submit">Conectar</button>
+  </form>
+  <p id="msg" role="alert"></p>
+  <form id="handoff" method="POST" hidden>
+    <input name="state"><input name="key">
+  </form>
+</main>
+<script>
+  const params = new URLSearchParams(location.hash.slice(1));
+  const port = Number(params.get("port"));
+  const state = params.get("state") || "";
+  const msg = document.getElementById("msg");
+  const send = document.getElementById("send");
+  const input = document.getElementById("key");
+
+  function say(text, isError) {
+    msg.textContent = text;
+    msg.className = isError ? "error" : "";
+  }
+
+  // port y state vienen del enlace: sin esta comprobación el formulario podría apuntar a otro destino
+  const valid = Number.isInteger(port) && port >= 1024 && port <= 65535 && /^[0-9a-f]{64}$/.test(state);
+  if (!valid) {
+    send.disabled = input.disabled = true;
+    say("Enlace inválido. Ejecuta engram-cli auth otra vez.", true);
+  }
+
+  document.getElementById("login").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!valid) return;
+    const key = input.value.trim();
+    send.disabled = true;
+    say("Comprobando...", false);
+    try {
+      const response = await fetch("/api/me", { headers: { Authorization: "Bearer " + key }, cache: "no-store" });
+      if (!response.ok) {
+        say(response.status === 401 ? "Clave inválida o revocada." : "El servicio respondió " + response.status + ".", true);
+        send.disabled = false;
+        return;
+      }
+      const me = await response.json();
+      say("Hola, " + me.name + ". Enviando la clave a engram-cli...", false);
+      const handoff = document.getElementById("handoff");
+      handoff.action = "http://127.0.0.1:" + port + "/callback";
+      handoff.elements.state.value = state;
+      handoff.elements.key.value = key;
+      input.value = "";
+      handoff.submit();
+    } catch (error) {
+      say("No se pudo contactar con el servicio.", true);
+      send.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

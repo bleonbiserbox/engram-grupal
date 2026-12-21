@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memoria del equipo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem; }
+  form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+  label { display: flex; flex-direction: column; font-size: .875rem; }
+  input, select, button { font: inherit; padding: .4rem .6rem; }
+  article { border: 1px solid #8886; border-radius: .5rem; padding: .75rem 1rem; margin-bottom: .75rem; }
+  article h2 { font-size: 1.05rem; margin: 0; }
+  article p { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+  small { opacity: .75; }
+</style>
+</head>
+<body>
+<h1>Memoria del equipo</h1>
+
+<form id="login">
+  <label>Clave de acceso <input id="key" type="password" autocomplete="off" required></label>
+  <button>Entrar</button>
+</form>
+
+<div id="app" hidden>
+  <form id="filters">
+    <label>Buscar <input id="q" type="search"></label>
+    <label>Proyecto o área <select id="project"><option value="">Todos</option></select></label>
+    <button>Buscar</button>
+    <button type="button" id="logout">Salir</button>
+  </form>
+</div>
+
+<p id="status" role="status"></p>
+<main id="list"></main>
+
+<script>
+const $ = id => document.getElementById(id);
+let key = sessionStorage.getItem("key") || "";
+
+async function api(path) {
+  const response = await fetch(path, { headers: { Authorization: "Bearer " + key } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+// Todo el contenido se inserta con textContent: nunca se interpreta como HTML.
+function element(tag, text, parent) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+
+function card(memory) {
+  const node = element("article", "", $("list"));
+  element("h2", memory.title, node);
+  element("small", `#${memory.id} · ${memory.type} · ${memory.project} · ${memory.author || "sin autor"} · ${memory.updated_at}`, node);
+  const body = element("p", memory.content, node);
+  if (memory.content.endsWith("…")) {
+    const more = element("button", "Ver completa", node);
+    more.onclick = () => api("/api/observations/" + memory.id)
+      .then(full => { body.textContent = full.content; more.remove(); })
+      .catch(error => { $("status").textContent = error.message; });
+  }
+}
+
+async function load() {
+  const q = $("q").value.trim();
+  const params = new URLSearchParams({ limit: "50" });
+  if ($("project").value) params.set("project", $("project").value);
+  if (q) params.set("q", q);
+  try {
+    const memories = await api((q ? "/api/search?" : "/api/recent?") + params);
+    $("list").replaceChildren();
+    memories.forEach(card);
+    $("status").textContent = memories.length ? `${memories.length} memorias` : "No hay memorias.";
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+}
+
+async function start() {
+  try {
+    const stats = await api("/api/stats");
+    sessionStorage.setItem("key", key);
+    $("login").hidden = true;
+    $("app").hidden = false;
+    $("project").length = 1;
+    (stats.projects || []).forEach(name => $("project").add(new Option(name, name)));
+    await load();
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+}
+
+$("login").onsubmit = event => { event.preventDefault(); key = $("key").value.trim(); start(); };
+$("filters").onsubmit = event => { event.preventDefault(); load(); };
+$("project").onchange = load;
+$("logout").onclick = () => { sessionStorage.clear(); location.reload(); };
+if (key) start();
+</script>
+</body>
+</html>

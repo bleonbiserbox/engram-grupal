@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Prueba de extremo a extremo con dos instancias reales de engram en carpetas temporales."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
+
+import server
+
+OPENER = build_opener(ProxyHandler({}))
+
+
+def request(base, path, key=None, body=None):
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with OPENER.open(Request(base + path, data=data, headers=headers), timeout=30) as response:
+            raw = response.read()
+            status = response.status
+    except HTTPError as error:
+        raw, status = error.read(), error.code
+    try:
+        return status, json.loads(raw)
+    except ValueError:
+        return status, raw.decode()
+
+
+def start(data, **options):
+    app = server.App(data, **options)
+    httpd = server.make_server(app, "127.0.0.1", 0)
+    httpd.RequestHandlerClass.log_message = lambda *_: None
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return app, httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+
+def main():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) \
+            else tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        running = []
+        try:
+            dev = start(root / "dev")
+            corp = start(root / "corp", default_project="administracion", mcp=True, dashboard=True)
+            running = [dev, corp]
+            check(root, dev[2], corp[2])
+        finally:
+            for app, httpd, _ in running:
+                httpd.shutdown()
+                httpd.server_close()
+                app.close()
+    print("OK")
+
+
+def check(root, dev, corp):
+    writer = server.add_key(root / "dev", "ana", "write")
+    other = server.add_key(root / "dev", "luis", "write")
+    reader = server.add_key(root / "dev", "eva", "read")
+    admin = server.add_key(root / "corp", "marta", "write")
+
+    # autenticación y permisos
+    assert request(dev, "/api/recent")[0] == 401
+    assert request(dev, "/api/recent", "mala")[0] == 401
+    assert request(dev, "/api/recent", admin)[0] == 401, "la clave corporativa no vale en desarrollo"
+    memory = {"title": "Cierre de sesión", "content": "El token expira a las 8 horas.", "type": "decision",
+              "topic_key": "auth/expiracion", "tool_name": "autor:impostor", "project": "api"}
+    assert request(dev, "/api/observations", reader, memory)[0] == 403
+    assert request(dev, "/api/observations", writer, {"title": "x"})[0] == 400
+    assert request(dev, "/api/observations", writer, dict(memory, type="rumor"))[0] == 400
+    assert request(dev, "/api/recent?project=../x", writer)[0] == 400
+
+    # guardar, leer, buscar; el autor lo decide el servidor
+    assert request(dev, "/api/recent?project=vacio", writer) == (200, [])
+    status, saved = request(dev, "/api/observations", writer, memory)
+    assert status == 201 and saved["author"] == "ana", (status, saved)
+    status, found = request(dev, "/api/search?q=token", reader)
+    assert status == 200 and found[0]["author"] == "ana", (status, found)
+    status, full = request(dev, f"/api/observations/{saved['id']}", reader)
+    assert full["content"] == memory["content"], full
+    assert request(dev, "/api/recent?project=api", reader)[1][0]["id"] == saved["id"]
+
+    # mismo topic_key actualiza y el autor pasa a ser quien corrigió
+    status, again = request(dev, "/api/observations", other, dict(memory, content="Expira a las 12 horas."))
+    assert status == 201 and again["id"] == saved["id"], (status, again)
+    updated = request(dev, f"/api/observations/{saved['id']}", reader)[1]
+    assert updated["author"] == "luis" and "12" in updated["content"], updated
+    assert "api" in request(dev, "/api/stats", reader)[1]["projects"]
+
+    # desarrollo no expone MCP ni dashboard
+    assert request(dev, "/mcp", writer, {})[0] == 404
+    assert request(dev, "/dashboard")[0] == 404
+    status, page = request(corp, "/dashboard")
+    assert status == 200 and "Memoria del equipo" in page
+    for base in (dev, corp):  # la página de `engram-cli auth` está en ambas y no exige clave
+        status, page = request(base, "/cli-auth")
+        assert status == 200 and "Conectar engram-cli" in page, status
+
+    # MCP en la instancia corporativa
+    def rpc(method, params=None, key=admin):
+        return request(corp, "/mcp", key, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+
+    assert rpc("initialize", key="mala")[0] == 401
+    assert rpc("initialize", {"protocolVersion": "2025-06-18"})[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert request(corp, "/mcp", admin, {"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202
+    assert request(corp, "/mcp", admin)[0] == 405
+    assert len(rpc("tools/list")[1]["result"]["tools"]) == 23  # clave write
+    result = rpc("tools/call", {"name": "mem_save", "arguments": {
+        "title": "Horario", "content": "La nómina cierra el día 25."}})[1]["result"]
+    assert result["isError"] is False, result
+    result = rpc("tools/call", {"name": "mem_search", "arguments": {"query": "nómina"}})[1]["result"]
+    assert "marta" in result["content"][0]["text"], result
+
+    # herramientas oficiales de engram por el puente, con permisos por rol (read 9, write 23, admin 27)
+    boss = server.add_key(root / "corp", "jefe", "admin")
+    viewer = server.add_key(root / "corp", "lector", "read")
+    tools = {key: request(corp, "/api/tools", key)[1] for key in (viewer, admin, boss)}
+    assert [len(tools[k]) for k in (viewer, admin, boss)] == [9, 23, 27]
+    assert all(not {"cwd", "directory"} & set(t["input_schema"].get("properties", {})) for t in tools[boss])
+    assert len({t["name"] for t in tools[boss]}) == 27
+
+    def tool(key, name, **args):
+        status, body = request(corp, f"/api/tools/{name}", key, args)
+        return status, body
+
+    assert tool(viewer, "mem_pin", id=1)[0] == 403
+    assert tool(admin, "mem_delete", id=1, expected_project="administracion")[0] == 403, "write no borra"
+    assert tool(boss, "mem_inventada")[0] == 404
+    assert tool("mala", "mem_stats")[0] == 401
+    status, saved = tool(boss, "mem_save", title="Puente", content="Contenido del puente.", project="administracion")
+    oid = saved["result"]["id"]
+    assert status == 200 and saved["result"]["author"] == "jefe", saved
+    assert tool(admin, "mem_pin", id=oid)[1]["is_error"] is False
+    updated = tool(admin, "mem_update", id=oid, expected_project="administracion", title="Puente editado")[1]
+    assert updated["is_error"] is False, updated
+    assert request(corp, f"/api/observations/{oid}", viewer)[1]["title"] == "Puente editado"
+    assert "administracion" in str(tool(viewer, "mem_list_projects")[1]["result"])
+    assert tool(viewer, "mem_stats", project="administracion")[1]["is_error"] is False
+    assert tool(viewer, "mem_timeline", observation_id=oid, project="administracion")[1]["is_error"] is False
+    assert "architecture/" in str(tool(viewer, "mem_suggest_topic_key", title="Auth", type="architecture")[1]["result"])
+    assert tool(boss, "mem_doctor")[1]["is_error"] is False
+    assert tool(boss, "mem_stats", project="No Valido")[0] == 400
+    assert tool(boss, "mem_session_start", id="s-prueba", directory="/etc", project="administracion")[1]["is_error"] is False
+    assert tool(boss, "mem_save_prompt", content="¿Qué hace esto?", session_id="s-prueba")[1]["is_error"] is False
+    # regresión: con dos sesiones activas en el mismo proyecto, estas no deben fallar ni caer en otro proyecto
+    for who in (boss, admin):
+        assert tool(who, "mem_save", title="Sesión de " + who[:4], content="x", project="compartido")[0] == 200
+    for who in (boss, admin):
+        out = tool(who, "mem_save_prompt", content="prompt compartido", project="compartido")[1]
+        assert out["is_error"] is False and out["result"]["project"] == "compartido", out
+        assert tool(who, "mem_capture_passive", content="## Key Learnings:\n1. dato de prueba compartido", project="compartido")[1]["is_error"] is False
+    done = tool(boss, "mem_session_finalize", session_id="s-prueba", summary="## Goal\nprueba", project="administracion")
+    assert done[1]["is_error"] is False, done
+    assert tool(boss, "mem_delete", id=oid, expected_project="administracion")[1]["is_error"] is False
+    assert all(m["id"] != oid for m in request(corp, "/api/search?q=Puente", viewer)[1]), "borrada no aparece"
+    status, listed = rpc("tools/call", {"name": "mem_pin", "arguments": {"id": oid}}, key=viewer)
+    assert listed["result"]["isError"] is True and "no permite" in listed["result"]["content"][0]["text"]
+
+    # las dos bases están separadas
+    assert request(corp, "/api/search?q=token", admin) == (200, [])
+    assert request(dev, "/api/search?q=nómina".replace("ó", "%C3%B3"), reader) == (200, [])
+
+    # respaldo, CLI real y revocación
+    server.backup(root / "dev", root / "copia.db")
+    assert (root / "copia.db").stat().st_size > 0
+    cli_src = Path(__file__).with_name("cli")
+    if shutil.which("go") and cli_src.is_dir():  # la imagen Docker no trae Go: se prueba en el equipo
+        binary = str(root / "engram-cli.exe")
+        subprocess.run(["go", "build", "-o", binary, "."], cwd=cli_src, check=True)
+        env = dict(os.environ, ENGRAM_URL=dev, ENGRAM_KEY=writer, ENGRAM_CONFIG=str(root / "cli.json"))
+        subprocess.run([binary, "guardar", "Desde CLI", "-", "--proyecto", "api"],
+                       input="Contenido con tildes: configuración".encode("utf-8"), env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+        output = subprocess.run([binary, "buscar", "configuración", "--proyecto", "api"], env=env, check=True,
+                                stdout=subprocess.PIPE).stdout.decode("utf-8")
+        assert "Desde CLI" in output and "configuración" in output, output
+    else:
+        print("aviso: sin Go o sin carpeta cli; se omite la prueba del CLI")
+
+    keys = server.load_keys(root / "dev")
+    del keys["ana"]
+    server.save_keys(root / "dev", keys)
+    assert request(dev, "/api/recent", writer)[0] == 401
+
+
+if __name__ == "__main__":
+    main()
