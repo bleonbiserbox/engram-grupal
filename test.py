@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prueba de extremo a extremo con dos instancias reales de engram en carpetas temporales."""
+import hashlib
 import json
 import os
 import shutil
@@ -86,11 +87,14 @@ def check(root, dev, corp):
     assert full["content"] == memory["content"], full
     assert request(dev, "/api/recent?project=api", reader)[1][0]["id"] == saved["id"]
 
-    # mismo topic_key actualiza y el autor pasa a ser quien corrigió
-    status, again = request(dev, "/api/observations", other, dict(memory, content="Expira a las 12 horas."))
+    # el mismo topic_key actualiza lo propio, pero no pisa lo de otra persona (#4)
+    status, again = request(dev, "/api/observations", writer, dict(memory, content="Expira a las 10 horas."))
     assert status == 201 and again["id"] == saved["id"], (status, again)
+    status, theirs = request(dev, "/api/observations", other, dict(memory, content="Expira a las 12 horas."))
+    assert status == 201 and theirs["id"] != saved["id"], "luis no pisa la memoria de ana"
     updated = request(dev, f"/api/observations/{saved['id']}", reader)[1]
-    assert updated["author"] == "luis" and "12" in updated["content"], updated
+    assert updated["author"] == "ana" and "10" in updated["content"], updated
+    assert request(dev, f"/api/observations/{theirs['id']}", reader)[1]["author"] == "luis"
     assert "api" in request(dev, "/api/stats", reader)[1]["projects"]
 
     # desarrollo no expone MCP ni dashboard
@@ -194,10 +198,17 @@ def check(root, dev, corp):
         assert status == 422, (secret, status, body)
     assert tool(boss, "mem_save", title="t", content="la clave está en el gestor de secretos", project="rrhh")[0] == 200
     assert tool(boss, "mem_session_summary", content="-----BEGIN PRIVATE KEY-----", project="rrhh")[0] == 422
-    audit = [json.loads(l) for l in (root / "corp" / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    files = sorted((root / "corp" / "audit").glob("*.jsonl"))
+    raw = "".join(f.read_text(encoding="utf-8") for f in files)
+    audit = [json.loads(l) for l in raw.splitlines()]
     assert any(a["user"] == "carla" and a["tool"] == "mem_pin" and a["outcome"].startswith("rechazada") for a in audit)
     changed = [a for a in audit if a["tool"] == "mem_update" and a["user"] == "pablo" and a["outcome"] == "ok"]
-    assert changed and changed[0]["before"]["title"] == "Nota de Pablo", "guarda copia previa"
+    antes = "Nota de Pablo\nReunión el lunes."
+    assert changed and changed[0]["before"]["sha256"] == hashlib.sha256(antes.encode()).hexdigest(), "guarda el hash previo"
+    assert "Reunión el lunes" not in raw and "Nota de Pablo" not in raw, "el registro no guarda el contenido anterior"
+    assert all("intento" != a["outcome"] or a["tool"] != "mem_search" for a in audit), "las lecturas no llevan intento"
+    if os.name == "posix":
+        assert all(f.stat().st_mode & 0o777 == 0o600 for f in files), "permisos 0600"
     assert all("content" not in a for a in audit), "el registro no copia contenido nuevo"
     status, _ = request(dev, "/api/tools/mem_save_prompt", writer, {"content": "hola"})
     assert status == 403, "prompts bloqueados en esta instancia (--deny)"
@@ -243,6 +254,44 @@ def check(root, dev, corp):
     assert tool(boss, "mem_stats", campo_nuevo="-----BEGIN PRIVATE KEY-----")[0] == 422, "campo inventado"
     assert tool(boss, "mem_stats", anidado={"a": [{"b": llave}]})[0] == 422, "valor anidado"
     assert tool(contribuye, "mem_search", query="NIT 900.123.456-7", project="rrhh")[0] == 200, "query no se filtra"
+
+    # topic_key: ni mem_save ni mem_update pisan memorias ajenas; admin sí puede (#4)
+    tema = {"title": "Cierre mensual", "project": "contabilidad", "topic_key": "contabilidad/cierre"}
+    ana = server.add_key(root / "corp", "ana", "contribuir", ["contabilidad"])
+    beto = server.add_key(root / "corp", "beto", "contribuir", ["contabilidad"])
+    n = tool(ana, "mem_save", content="versión de ana", **tema)[1]["result"]["id"]
+    m = tool(beto, "mem_save", content="versión de beto", **tema)[1]["result"]["id"]
+    assert m != n, "beto obtiene una memoria propia"
+    mem = request(corp, f"/api/observations/{n}", ana)[1]
+    assert mem["content"] == "versión de ana" and mem["author"] == "ana", mem
+    assert tool(ana, "mem_save", content="ana corrige", **tema)[1]["result"]["id"] == n, "la misma persona actualiza"
+    assert tool(beto, "mem_update", id=m, expected_project="contabilidad", topic_key="contabilidad/cierre")[1]["is_error"] is False
+    assert request(corp, f"/api/observations/{n}", ana)[1]["content"] == "ana corrige", "mem_update no toca la de ana"
+    assert tool(boss, "mem_save", content="admin corrige", **dict(tema, topic_key="ana/contabilidad/cierre"))[1]["result"]["id"] == n
+    assert request(corp, f"/api/observations/{n}", ana)[1]["content"] == "admin corrige"
+    largo = tool(ana, "mem_save", content="x", **dict(tema, topic_key="t" * 118))
+    assert largo[0] == 400, "el prefijo cuenta en los 120 caracteres"
+
+    # lecturas por REST, id creado por MCP y fallo del registro (#7)
+    request(corp, "/api/search?q=fragmento-unico-de-busqueda&project=rrhh", rrhh)
+    request(corp, f"/api/observations/{rid}", rrhh)
+    request(corp, "/api/search?q=salarial&project=rrhh", contab)
+    raw = "".join(f.read_text(encoding="utf-8") for f in (root / "corp" / "audit").glob("*.jsonl"))
+    audit = [json.loads(l) for l in raw.splitlines()]
+    assert "fragmento-unico" not in raw, "no se guarda el texto de la búsqueda"
+    assert any(a["user"] == "rosa" and a["tool"] == "api_search" and a["project"] == "rrhh" for a in audit)
+    assert any(a["user"] == "rosa" and a["tool"] == "api_get" and a["ids"] == [rid] for a in audit)
+    assert any(a["user"] == "carla" and a["tool"] == "api_search" and a["outcome"] == "rechazada 403" for a in audit)
+    assert any(a["user"] == "marta" and a["tool"] == "mem_save" and a["outcome"] == "ok" and a["ids"] for a in audit), "id creado por MCP"
+    assert any(a["tool"] == "mem_save" and a.get("category") == "clave privada" for a in audit), "categoría del filtro"
+    audit_dir = root / "dev" / "audit"
+    audit_dir.rename(root / "dev" / "audit.bak")
+    audit_dir.write_text("no es una carpeta")  # el registro ya no se puede escribir
+    status, body = request(dev, "/api/tools/mem_pin", writer, {"id": again["id"]})
+    assert status == 503, (status, body)  # lo que cambia datos no se ejecuta sin rastro
+    assert request(dev, "/api/stats", writer)[0] == 200, "una lectura no se rompe por el registro"
+    audit_dir.unlink()
+    (root / "dev" / "audit.bak").rename(audit_dir)
 
     # las dos bases están separadas
     assert request(corp, "/api/search?q=token", admin) == (200, [])

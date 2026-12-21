@@ -70,8 +70,10 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   `mem_merge_projects`, porque no se pueden limitar a un proyecto. Las claves creadas antes de esta
   función (o con la lista vacía) no ven ningún proyecto hasta que un admin ejecute `key projects`; `serve`
   avisa en el log de cuáles son. `admin` sin lista ve todo.
-- Solo `admin` edita memorias ajenas con `mem_update`; el resto, solo las suyas (guardar con el mismo
-  `--tema` sobre una memoria ajena sigue pudiendo sobrescribirla).
+- Solo `admin` edita memorias ajenas, ni con `mem_update` ni con `mem_save`: a las claves que no son
+  admin el servidor les antepone `usuario/` al `topic_key` (se cuenta en los 120 caracteres), así que el
+  mismo tema de otra persona crea otra memoria. Admin usa el tema tal cual (`ana/auth/tokens` para
+  actualizar la de ana). Dos personas no pueden mantener un mismo tema entre ambas.
 - **Filtro de secretos:** `mem_save` (también `topic_key`) y **todo** el texto que llega a las demás
   herramientas (`find`/`replace` de `mem_update`, campos nuevos de futuras versiones, valores anidados)
   rechazan (422) claves
@@ -79,8 +81,15 @@ El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `eng
   tarjetas (Luhn) y cédula o NIT. Solo se salta lo que no se guarda: ids, `limit`, `project`,
   `expected_project`, `session_id` y `query`. Es un filtro de patrones, no una garantía: un secreto partido
   en varias ediciones no se detecta.
-- **Auditoría:** `<datos>/audit.jsonl` anota fecha, persona, rol, herramienta, proyecto, ids y resultado de
-  cada llamada, y una copia previa de lo que se edita o borra. No copia el contenido nuevo.
+- **Auditoría:** `<datos>/audit/AAAA-MM-DD.jsonl` (un archivo por día, permisos 0600) anota fecha, persona,
+  rol, herramienta, proyecto, ids y resultado de cada llamada, también las lecturas por REST (`api_search`,
+  `api_recent`, `api_get`, `api_stats`, con los ids devueltos) y el id que crea `mem_save`. **Nunca guarda
+  contenido**: de lo que se edita o borra solo queda `id`, proyecto, autor, `sha256` y longitud (el texto
+  anterior está en engram), ni el texto de las búsquedas. Si un filtro frena un texto, anota la categoría,
+  no el valor. Lo que cambia datos escribe una línea `intento` antes de ejecutarse: si el registro no se
+  puede escribir, responde 503 y no se ejecuta; en las lecturas, el fallo solo avisa en el log. La retención
+  (propuesta: 12 meses) y el respaldo del registro los decide la empresa (#8); no hay rotación automática
+  ni encadenado de hashes.
 - `serve --deny a,b` quita herramientas de toda la instancia. La corporativa arranca sin
   `mem_search_prompts`, `mem_save_prompt` ni `mem_capture_passive`, para que los prompts de las personas no
   queden guardados.
@@ -206,7 +215,7 @@ docker run --rm --entrypoint python engram-equipo:local test.py       # Linux
   cola de aprobación; ver la auditoría externa (`AUDITORIA-engram-grupal.md`).
 - Una clave `write` puede reescribir memorias ajenas con `mem_update`, y una `admin` borrar o fusionar
   proyectos. Reparte `admin` con cuidado; no hay aprobación previa ni deshacer (salvo el borrado lógico).
-- Sin límite de intentos ni registro de auditoría de lecturas ni de quién borró.
+- Sin límite de intentos por clave.
 - Las llamadas a las herramientas oficiales se serializan en un solo proceso `engram mcp` por instancia.
 - No se probó con muchos usuarios a la vez.
 - Si `server.py` se cierra a la fuerza fuera de Docker, puede quedar un `engram serve` huérfano.

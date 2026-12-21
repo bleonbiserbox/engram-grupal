@@ -41,8 +41,8 @@ Estas reglas ya están en `AGENTS.md`; aquí se repiten porque son las que más 
 ## Límites del sistema que debes recordar
 
 - No verifica la verdad de lo guardado ni pide aprobación: todo lo escrito es visible de inmediato.
-- No guarda versiones: repetir un `--tema` o editar **sobrescribe** el contenido anterior. Lee antes de
-  actualizar.
+- No guarda versiones: repetir tu `--tema` o editar **sobrescribe** el contenido anterior (el servidor
+  antepone tu usuario al tema, así que no pisas lo de otras personas). Lee antes de actualizar.
 - La búsqueda es literal (exige todas las palabras, sin plurales ni derivados): prueba con una o dos
   palabras sueltas antes de concluir que no hay nada.
 - El autor solo es fiable en lo creado con `guardar` / `mem_save`.

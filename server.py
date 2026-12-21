@@ -299,6 +299,15 @@ class App:
                                 f"`key projects {user} a,b`")
         return set(projects)
 
+    def own_topic(self, user, role, topic):
+        """Una clave que no es admin solo actualiza lo suyo: su tema lleva el prefijo `usuario/`."""
+        if role == "admin" or not topic or topic.startswith(f"{user}/"):
+            return topic
+        topic = f"{user}/{topic}"
+        if len(topic) > 120:
+            raise ApiError(400, "topic_key inválido (máximo 120 caracteres, contando el prefijo de tu usuario)")
+        return topic
+
     def check_project(self, user, project):
         scope = self.scope(user)
         if scope is not None and project not in scope:
@@ -314,17 +323,37 @@ class App:
         if scope is not None and memory["project"] not in scope:
             raise ApiError(404, f"no existe la memoria #{memory['id']}")
 
-    def audit(self, user, role, name, args, outcome, before=None):
-        """Registro de solo anexado: quién hizo qué. No guarda el contenido nuevo, solo ids y proyecto."""
-        ids = [args.get(k) for k in OBSERVATION_ARGS if isinstance(args.get(k), int)]
-        ids += [i for i in (args.get("ids_to_delete") or []) + (args.get("ids") or []) if isinstance(i, int)]
-        line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "user": user, "role": role,
+    def audit(self, user, role, name, args, outcome, before=None, ids=(), category=None):
+        """Registro de solo anexado (un archivo por día, 0600): quién hizo qué. Nunca guarda contenido:
+        ni lo nuevo ni lo anterior (de eso solo el hash), ni el texto de una búsqueda."""
+        found = [args.get(k) for k in OBSERVATION_ARGS if isinstance(args.get(k), int)]
+        found += [i for i in (args.get("ids_to_delete") or []) + (args.get("ids") or []) if isinstance(i, int)]
+        found += [i for i in ids if isinstance(i, int)]
+        now = time.gmtime()
+        line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", now), "user": user, "role": role,
                 "tool": name, "project": args.get("project") or args.get("expected_project"),
-                "ids": ids, "outcome": outcome}
+                "ids": found, "outcome": outcome}
         if before:
-            line["before"] = before  # copia previa de lo que se edita o borra
-        with self.audit_lock, open(self.data / "audit.jsonl", "a", encoding="utf-8") as log:
-            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+            line["before"] = before
+        if category:
+            line["category"] = category  # qué tipo de dato sensible frenó el filtro, nunca el valor
+        try:
+            with self.audit_lock:
+                folder = self.data / "audit"
+                folder.mkdir(exist_ok=True)
+                descriptor = os.open(folder / (time.strftime("%Y-%m-%d", now) + ".jsonl"),
+                                     os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                with os.fdopen(descriptor, "a", encoding="utf-8") as log:
+                    log.write(json.dumps(line, ensure_ascii=False) + "\n")
+        except OSError:
+            raise ApiError(503, "no se pudo escribir el registro de auditoría") from None
+
+    def audit_after(self, *args, **kwargs):
+        """Registra el resultado de algo que ya ocurrió: si falla el registro, no se le inventa un error al cliente."""
+        try:
+            self.audit(*args, **kwargs)
+        except ApiError as error:
+            print(f"aviso: {error}", file=sys.stderr, flush=True)
 
     def _list(self, path, params):
         try:
@@ -394,6 +423,7 @@ class App:
             raise ApiError(400, "topic_key inválido")
         self.check_project(user, project)
         self.reject_secrets(title, content, topic)
+        topic = self.own_topic(user, role, topic)
         session = self.session(user, project)
         # El autor lo pone el servidor según la clave; el cliente no puede elegirlo.
         result = self.engram.call("POST", "/observations", body={
@@ -409,7 +439,9 @@ class App:
         for text in texts:
             found = isinstance(text, str) and find_secret(text)
             if found:
-                raise ApiError(422, f"no se guardó: el texto parece contener {found}. Quítalo y vuelve a intentar")
+                error = ApiError(422, f"no se guardó: el texto parece contener {found}. Quítalo y vuelve a intentar")
+                error.category = found
+                raise error
 
     def tools(self, user, role):
         def tool(name, description, properties, required=()):
@@ -449,11 +481,17 @@ class App:
             if not self.permits(role, name):
                 raise ApiError(403, f"tu clave ({role}) no permite {name}")
             before = self.guard(user, role, name, args)
+            if not allowed("read", name):  # lo que cambia datos deja rastro antes de ejecutarse
+                self.audit(user, role, name, args, "intento", before)
             output = self.run_tool(user, role, name, args)
         except ApiError as error:
-            self.audit(user, role, name, args, f"rechazada {error.status}")
+            self.audit_after(user, role, name, args, f"rechazada {error.status}",
+                             category=getattr(error, "category", None))
             raise
-        self.audit(user, role, name, args, "error" if output[1] else "ok", before)
+        created = []
+        if name == "mem_save" and not output[1]:
+            created = [json.loads(output[0]).get("id")]
+        self.audit_after(user, role, name, args, "error" if output[1] else "ok", before, created)
         return output
 
     def guard(self, user, role, name, args):
@@ -470,6 +508,8 @@ class App:
                     self.check_project(user, args[field])
             if not args.get("project") and name not in OWN_SCOPE:
                 self.check_project(user, self.default_project)  # sin proyecto, engram usa el de la instancia
+        if name == "mem_update" and isinstance(args.get("topic_key"), str):
+            args["topic_key"] = self.own_topic(user, role, args["topic_key"])
         before = None
         if name in OBSERVATION_TOOLS:
             ids = [args[k] for k in OBSERVATION_ARGS if args.get(k) is not None]
@@ -478,7 +518,9 @@ class App:
                 if name == "mem_update" and role != "admin" and memory["author"] != user:
                     raise ApiError(403, "solo puedes editar tus propias memorias")
                 if name in ("mem_update", "mem_delete"):
-                    before = {k: memory[k] for k in ("id", "title", "content", "project", "author")}
+                    text = memory["title"] + "\n" + memory["content"]  # solo el hash: el contenido está en engram
+                    before = {"id": memory["id"], "project": memory["project"], "author": memory["author"],
+                              "sha256": hashlib.sha256(text.encode()).hexdigest(), "len": len(text)}
         if name == "mem_consolidate":
             for ident in args.get("ids_to_delete") or []:
                 self.get(ident, user)
@@ -589,6 +631,19 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ApiError(400, "JSON inválido") from None
 
+    def read(self, user, role, name, query, fetch):
+        """Una lectura por REST (CLI y dashboard): queda quién, qué proyecto y qué ids devolvió; nunca el texto."""
+        app = self.server.app
+        shown = {"project": query.get("project")}
+        try:
+            result = fetch()
+        except ApiError as error:
+            app.audit_after(user, role, name, shown, f"rechazada {error.status}")
+            raise
+        rows = result if isinstance(result, list) else [result]
+        app.audit_after(user, role, name, shown, "ok", ids=[r.get("id") for r in rows if isinstance(r, dict)])
+        return self.send(200, result)
+
     def route(self, method):
         app = self.server.app
         url = urlsplit(self.path)
@@ -618,12 +673,14 @@ class Handler(BaseHTTPRequestHandler):
             args = self.body()
             if not isinstance(args, dict):
                 raise ApiError(400, "se esperaba un objeto JSON")
+            app.audit(user, role, "mem_save", args, "intento")
             try:
                 saved = app.save(user, role, args)
             except ApiError as error:
-                app.audit(user, role, "mem_save", args, f"rechazada {error.status}")
+                app.audit_after(user, role, "mem_save", args, f"rechazada {error.status}",
+                                category=getattr(error, "category", None))
                 raise
-            app.audit(user, role, "mem_save", dict(args, ids=[saved["id"]]), "ok")
+            app.audit_after(user, role, "mem_save", args, "ok", ids=[saved["id"]])
             return self.send(201, saved)
         if method == "POST" and path.startswith("/api/tools/"):
             args = self.body()
@@ -645,13 +702,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/me":
                 return self.send(200, {"name": user, "role": role})
             if path == "/api/search":
-                return self.send(200, app.search(user, query.get("q"), query.get("project"), query.get("limit")))
+                return self.read(user, role, "api_search", query,
+                                 lambda: app.search(user, query.get("q"), query.get("project"), query.get("limit")))
             if path == "/api/recent":
-                return self.send(200, app.recent(user, query.get("project"), query.get("limit")))
+                return self.read(user, role, "api_recent", query,
+                                 lambda: app.recent(user, query.get("project"), query.get("limit")))
             if path == "/api/stats":
-                return self.send(200, app.stats(user))
+                return self.read(user, role, "api_stats", query, lambda: app.stats(user))
             if path.startswith("/api/observations/"):
-                return self.send(200, app.get(path.rsplit("/", 1)[1], user))
+                return self.read(user, role, "api_get", query,
+                                 lambda: app.get(path.rsplit("/", 1)[1], user))
         raise ApiError(404, "no existe")
 
     def handle_method(self, method):
