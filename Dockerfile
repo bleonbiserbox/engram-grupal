@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-ARG ENGRAM_VERSION=3.7.2
+ARG ENGRAM_VERSION=3.8.0
 ARG TARGETARCH=amd64
 RUN python -c "import urllib.request as u, hashlib, tarfile; \
 v='${ENGRAM_VERSION}'; f=f'engram_{v}_linux_${TARGETARCH}.tar.gz'; \

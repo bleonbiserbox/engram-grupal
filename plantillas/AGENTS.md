@@ -5,7 +5,7 @@ repositorio debe leerlo entero antes de usar la memoria y volver a él ante cual
 
 ## 1. Qué es
 
-Una base de conocimiento común del equipo, construida sobre engram 3.7. Guarda decisiones,
+Una base de conocimiento común del equipo, construida sobre engram 3.8. Guarda decisiones,
 arquitectura, errores corregidos, patrones, configuraciones y aprendizajes que costaron tiempo
 descubrir, para que cualquier persona o agente los encuentre después sin repetir el trabajo.
 

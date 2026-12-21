@@ -8,7 +8,7 @@ import queue
 import subprocess
 import threading
 
-# Herramientas por nivel mínimo de clave: read < write < admin. Las 27 de `engram mcp` 3.7.
+# Herramientas por nivel mínimo de clave: read < write < admin. Las 27 de `engram mcp` 3.7 y 3.8 (mismo inventario por defecto).
 READ = {"mem_search", "mem_context", "mem_get_observation", "mem_timeline", "mem_stats",
         "mem_list_projects", "mem_search_prompts", "mem_suggest_topic_key", "mem_current_project"}
 WRITE = {"mem_save", "mem_update", "mem_pin", "mem_unpin", "mem_save_prompt", "mem_session_start",

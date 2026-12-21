@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 env:
-  ENGRAM_VERSION: "3.7.2"
+  ENGRAM_VERSION: "3.8.0"
 
 jobs:
   python:

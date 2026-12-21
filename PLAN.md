@@ -53,7 +53,7 @@ Para apagar: `docker compose down` (los datos se conservan; `down -v` los **borr
 
 ### Herramientas y roles
 
-El servicio ofrece las 27 herramientas `mem_*` de engram 3.7, por MCP y por `engram-cli tools` /
+El servicio ofrece las 27 herramientas `mem_*` de engram 3.8, por MCP y por `engram-cli tools` /
 `engram-cli tool`. Cada clave llega hasta su nivel:
 
 | Rol | Herramientas | Cuántas |
