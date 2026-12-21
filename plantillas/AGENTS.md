@@ -185,7 +185,8 @@ minúsculas con letras, números, `_` y `-` (1 a 64 caracteres), `topic_key` has
   encuentra «aprueba», «factura» no encuentra «facturación»). Las tildes sí son indiferentes. Si una
   búsqueda larga no devuelve nada, prueba con una o dos palabras sueltas.
 - **No hay grafo de relaciones ni búsqueda por significado.** Solo texto, tipo, proyecto y `topic_key`.
-- **No hay registro de auditoría** de lecturas ni de quién borró.
+- **Todo queda registrado** (quién leyó, creó, editó o borró qué y cuándo), sin el contenido. No lo uses
+  para guardar nada que no deba ser rastreable.
 - Las herramientas oficiales se ejecutan de una en una por instancia: con mucha concurrencia puede haber
   esperas.
 
