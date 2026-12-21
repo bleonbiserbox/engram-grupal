@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  ENGRAM_VERSION: "3.7.2"
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+      - name: Instalar engram (con checksum)
+        run: |
+          f="engram_${ENGRAM_VERSION}_linux_amd64.tar.gz"
+          base="https://github.com/Gentleman-Programming/engram/releases/download/v${ENGRAM_VERSION}"
+          curl -fsSL -o "$f" "$base/$f"
+          curl -fsSL -o checksums.txt "$base/checksums.txt"
+          grep " $f\$" checksums.txt | sha256sum -c -
+          sudo tar -xzf "$f" -C /usr/local/bin engram
+          engram version
+      - name: Pruebas (el CLI es obligatorio)
+        run: python test.py
+        env:
+          REQUIRE_CLI: "1"
+
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o ${{ runner.temp }}/engram-cli .
+      - name: gofmt
+        if: matrix.os == 'ubuntu-latest'
+        run: test -z "$(gofmt -l .)"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t engram-equipo:ci .
