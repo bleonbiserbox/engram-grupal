@@ -14,6 +14,6 @@ tarfile.open(f).extract('engram', '/usr/local/bin')" \
  && useradd --uid 1000 app && mkdir /data && chown app /data
 
 WORKDIR /app
-COPY server.py bridge.py limits.py dashboard.html cli-auth.html test.py ./
+COPY server.py bridge.py limits.py engram.py keys.py backup.py sensitive.py audit.py acl.py tools.py web.py dashboard.html cli-auth.html test.py testkit.py ./
 USER app
 ENTRYPOINT ["python", "server.py"]
