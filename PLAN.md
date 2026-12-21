@@ -130,9 +130,17 @@ estándar o `--arg`.
 El CLI es un binario de Go sin dependencias (`cli\`). Se compila con `cli\build.ps1` (necesita Go) y deja
 `cli\dist\engram-cli.exe` (Windows) y `cli\dist\engram-cli-linux-amd64` (Linux).
 
-- Windows: `.\cli\install.ps1` compila y copia el binario a `~\bin` (`-Destino` cambia la carpeta; avisa
-  si no está en el PATH, no lo modifica). Tras recompilar, vuelve a ejecutarlo.
-- Linux: `install -m755 engram-cli-linux-amd64 ~/.local/bin/engram-cli`.
+- Windows: `.\cli\install.ps1` compila (si hay Go) o, sin Go o con `-Descargar`, baja el binario del último
+  release y verifica su checksum; lo copia a `~\bin` (`-Destino` cambia la carpeta; avisa si no está en el PATH,
+  no lo modifica).
+- Linux y macOS: `sh cli/install.sh` baja el binario del último release (`VERSION=v1.2.3` fija la versión,
+  `DESTINO=` cambia `~/.local/bin`) y se niega a instalar si el checksum no coincide.
+- `engram-cli version` muestra la versión. Un tag `vX.Y.Z` dispara `.github/workflows/release.yml`, que publica
+  6 binarios (windows, linux y darwin, en amd64 y arm64) y `checksums.txt` en GitHub Releases.
+- **Sin firma.** En equipos con Defender o SmartScreen un `.exe` sin firma puede quedar bloqueado: probarlo en una
+  máquina corporativa antes del piloto. La firma de código de Windows y `cosign` sobre `checksums.txt` quedan por decidir.
+- El flujo de release no se ha ejecutado todavía (publicar un tag crea un release público): la compilación de los 6
+  destinos y los dos instaladores sí se probaron en local contra un servidor de archivos de prueba.
 
 Conexión (la clave la crea el administrador con `key add`, ver arriba):
 

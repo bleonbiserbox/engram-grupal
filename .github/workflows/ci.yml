@@ -53,6 +53,9 @@ jobs:
       - name: gofmt
         if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)"
+      - name: shellcheck del instalador
+        if: matrix.os == 'ubuntu-latest'
+        run: shellcheck install.sh
 
   docker:
     runs-on: ubuntu-latest
