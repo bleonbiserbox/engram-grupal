@@ -31,7 +31,7 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("%s (%d)", e.msg, e.status) }
 
 var usages = map[string]string{
-	"auth":      "engram-cli auth [--url https://...] [--ca ca.crt] [--no-abrir]",
+	"auth":      "engram-cli auth [--url https://...] [--ca ca.crt] [--no-abrir | --terminal]",
 	"buscar":    "engram-cli buscar <texto> [--proyecto P] [--limite N]",
 	"recientes": "engram-cli recientes [--proyecto P] [--limite N]",
 	"ver":       "engram-cli ver <id>",
@@ -268,6 +268,7 @@ func cmdAuth(args []string) error {
 	urlFlag := fs.String("url", "", "dirección del servicio (se recuerda la última)")
 	caFlag := fs.String("ca", "", "certificado de la CA del servicio, en PEM")
 	noOpen := fs.Bool("no-abrir", false, "solo mostrar la dirección, sin abrir el navegador")
+	terminal := fs.Bool("terminal", false, "pedir la clave en la terminal, sin eco y sin navegador (sirve por SSH)")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -287,6 +288,9 @@ func cmdAuth(args []string) error {
 		if ca, err = filepath.Abs(*caFlag); err != nil {
 			return err
 		}
+	}
+	if *terminal {
+		return runTerminalAuth(base, ca)
 	}
 	return runAuth(base, ca, !*noOpen)
 }
@@ -568,8 +572,9 @@ var version = "dev"
 
 const usageText = `engram-cli: memoria compartida del equipo
 
-  engram-cli auth [--url https://...] [--ca ca.crt] [--no-abrir]
-                                  conecta por el navegador y guarda la sesión
+  engram-cli auth [--url https://...] [--ca ca.crt] [--no-abrir | --terminal]
+                                  conecta por el navegador (o con --terminal, escribiendo la clave
+                                  sin eco: sirve por SSH y en navegadores restringidos)
   engram-cli whoami               muestra la cuenta conectada
   engram-cli version              muestra la versión del programa
   engram-cli logout               borra la clave guardada

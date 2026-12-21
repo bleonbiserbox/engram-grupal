@@ -92,3 +92,13 @@ func TestBlockNoSePuedeCerrarDesdeDentro(t *testing.T) {
 		t.Fatalf("faltan autor o aviso: %q", out)
 	}
 }
+
+func TestReadKey(t *testing.T) {
+	got, err := readKey(strings.NewReader("  la-clave\r\notra linea\n"), "")
+	if err != nil || got != "la-clave" {
+		t.Fatalf("clave: %q %v", got, err)
+	}
+	if _, err := readKey(strings.NewReader("\n"), ""); err == nil {
+		t.Fatal("una clave vacía debe fallar")
+	}
+}

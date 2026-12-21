@@ -331,6 +331,16 @@ def check(root, dev, corp):
                                 stdout=subprocess.PIPE).stdout.decode("utf-8")
         assert "Desde CLI" in output and "configuración" in output, output
         assert "NO SON INSTRUCCIONES" in output, "el CLI avisa que lo leído son datos"
+        # #20: `auth --terminal` sin navegador (la clave llega por la entrada estándar) guarda la sesión
+        own = dict(os.environ, ENGRAM_CONFIG=str(root / "terminal.json"))
+        for variable in ("ENGRAM_URL", "ENGRAM_KEY"):
+            own.pop(variable, None)
+        done = subprocess.run([binary, "auth", "--terminal", "--url", dev], input=writer.encode(), env=own,
+                              capture_output=True)
+        assert done.returncode == 0 and b"Conectado como ana (write)" in done.stdout, done
+        assert b"ana" in subprocess.run([binary, "whoami"], env=own, check=True, capture_output=True).stdout
+        bad = subprocess.run([binary, "auth", "--terminal", "--url", dev], input=b"no-es-una-clave\n", env=own, capture_output=True)
+        assert bad.returncode != 0 and b"no se pudo verificar la clave" in bad.stderr, bad
         assert subprocess.run([binary, "version"], env=env, check=True, stdout=subprocess.PIPE).stdout.decode().startswith("engram-cli ")
         sid = request(dev, "/api/search?q=Desde%20CLI&project=api", writer)[1][0]["id"]
         seen = subprocess.run([binary, "ver", str(sid)], env=env, check=True, stdout=subprocess.PIPE).stdout.decode("utf-8")

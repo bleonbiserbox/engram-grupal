@@ -140,7 +140,7 @@ estándar o `--arg`.
 
 ### Desarrolladores (CLI)
 
-El CLI es un binario de Go sin dependencias (`cli\`). Se compila con `cli\build.ps1` (necesita Go) y deja
+El CLI es un binario de Go (`cli\`), con una sola dependencia: `golang.org/x/term`, para leer la clave sin eco. Se compila con `cli\build.ps1` (necesita Go) y deja
 `cli\dist\engram-cli.exe` (Windows) y `cli\dist\engram-cli-linux-amd64` (Linux).
 
 - Windows: `.\cli\install.ps1` compila (si hay Go) o, sin Go o con `-Descargar`, baja el binario del último
@@ -159,6 +159,7 @@ Conexión (la clave la crea el administrador con `key add`, ver arriba):
 
 ```bash
 engram-cli auth --url https://localhost:8443 --ca caddy-root.crt   # abre el navegador, pide la clave
+engram-cli auth --terminal --url https://...                        # sin navegador: la clave se escribe sin eco
 engram-cli whoami                                                   # cuenta conectada
 engram-cli logout                                                   # borra la clave guardada
 ```
@@ -166,9 +167,11 @@ engram-cli logout                                                   # borra la c
 `auth` abre `{url}/cli-auth` en el navegador. La persona escribe su clave; la página la comprueba contra
 el servidor y la entrega por POST a un puerto de `127.0.0.1` que el CLI abrió, protegido con un `state`
 aleatorio. La sesión queda en `%AppData%\engram-cli\config.json` (Linux: `~/.config/engram-cli/config.json`),
-con la clave en texto plano. Sin escritorio (SSH): `--no-abrir` muestra la dirección para abrirla en otra
-máquina; el puerto solo existe en la máquina que ejecuta el CLI, así que en SSH hace falta un túnel
-(`ssh -L`) o usar `ENGRAM_URL` y `ENGRAM_KEY`.
+con la clave en texto plano. **Por SSH, o si el navegador de la empresa bloquea las peticiones a `127.0.0.1`**
+(Private/Local Network Access de Chrome y Edge): `engram-cli auth --terminal`, que pide la clave en la terminal
+sin eco (o la lee de la entrada estándar si no hay terminal: `echo $CLAVE | engram-cli auth --terminal`). El flujo
+por navegador sigue siendo el predeterminado; la issue #20 propone invertirlo, y eso lo decide la empresa tras
+probarlo en sus navegadores gestionados. Con `--no-abrir` el puerto solo existe en la máquina que ejecuta el CLI.
 
 Uso diario:
 
