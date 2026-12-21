@@ -87,6 +87,48 @@ def check_limits(root):
             app.close()
 
 
+def check_sensitive(root):
+    """Calibración del filtro (#6): corpus, falsos positivos de tarjeta, categorías configurables y `scan`."""
+    import random
+    from sensitive import find_secret
+    corpus = Path(__file__).with_name("tests") / "datos_sensibles.jsonl"
+    rows = [json.loads(line) for line in corpus.read_text(encoding="utf-8").splitlines()]
+    wrong = [(r["text"], r["category"], find_secret(r["text"])) for r in rows if find_secret(r["text"]) != r["category"]]
+    assert not wrong, wrong
+    random.seed(1)
+    numbers = ["".join(random.choice("0123456789") for _ in range(random.randint(13, 19))) for _ in range(10000)]
+    false_cards = sum(find_secret(f"ref {n}") == "número de tarjeta" for n in numbers) / 100
+    assert false_cards < 1, f"{false_cards} % de falsos positivos de tarjeta"
+    assert find_secret("NIT 900.123.456-7", off={"NIT"}) is None, "el NIT se puede dejar pasar"
+    assert find_secret("CC 1098765432", off={"NIT"}) == "cédula", "apagar el NIT no apaga la cédula"
+    assert find_secret("password=Sup3rS3cret!", off={"cédula", "NIT", "número de tarjeta", "contraseña o secreto asignado"}), \
+        "los secretos no se pueden desactivar"
+
+    data = root / "sens"
+    (data).mkdir()
+    (data / "rules.json").write_text(json.dumps({"nit": False}), encoding="utf-8")
+    app, httpd, base = start(data)
+    try:
+        boss = server.add_key(data, "jefe", "admin")
+        post = lambda text: request(base, "/api/observations", boss, {"title": "t", "content": text, "project": "p"})[0]
+        assert post("proveedor NIT 900.123.456-7") == 201, "rules.json deja pasar el NIT"
+        assert post("empleado CC 1098765432") == 422, "y la cédula sigue bloqueada"
+        # datos que entraron antes del filtro: se insertan directo en engram y `scan` los encuentra sin mostrar contenido
+        app.engram.call("POST", "/sessions", body={"id": "s", "project": "q"})
+        ids = [app.engram.call("POST", "/observations", body={"session_id": "s", "type": "note", "title": "Secreto de Ana",
+               "content": text, "project": "q", "scope": "project"})["id"] for text in
+               ("empleado CC 1098765432", "nada sensible aquí", "la clave del wifi es Sup3rS3cret!")]
+        out = subprocess.run([sys.executable, str(Path(server.__file__)), "scan", "--data", str(data)],
+                             check=True, capture_output=True, text=True).stdout
+        assert f"observación {ids[0]} cédula" in out and f"observación {ids[2]} contraseña" in out, out
+        assert f"observación {ids[1]} " not in out, "lo limpio no aparece"
+        assert "1098765432" not in out and "Sup3r" not in out and "Secreto de Ana" not in out, "scan no muestra contenido"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.close()
+
+
 def check_templates():
     """El bloque fijo de las plantillas se paga en cada sesión (#14): corto, y el manual vive en la skill."""
     base = Path(__file__).with_name("plantillas")

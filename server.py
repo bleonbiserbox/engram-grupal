@@ -21,6 +21,7 @@ from bridge import Bridge, KNOWN
 from engram import TYPES, ApiError, Engram, NAME, public, scope_params, singular
 from keys import add_key, digest, load_keys, rotate_key, save_keys, set_projects  # noqa: F401 (test.py usa digest desde aquí)
 from limits import Limiter, parse_networks, parse_rate
+from sensitive import disabled, scan as scan_data
 from tools import ToolsMixin
 from web import make_server
 
@@ -198,13 +199,19 @@ def main():
     copy.add_argument("target", type=Path)
     back = commands.add_parser("restore", help="restaurar un respaldo en una carpeta de datos vacía")
     back.add_argument("archive", type=Path)
-    for sub in (serve, key, copy, back):
+    scan = commands.add_parser("scan", help="listar (id y categoría, sin contenido) lo sensible que ya está guardado")
+    for sub in (serve, key, copy, back, scan):
         sub.add_argument("--data", type=Path, required=True)
     args = parser.parse_args()
 
     try:
         if args.command == "backup":
             backup(args.data, args.target)
+        elif args.command == "scan":
+            found = scan_data(args.data)
+            for kind, ident, category in found:
+                print(kind, ident, category)
+            print(f"{len(found)} con datos sensibles", file=sys.stderr)
         elif args.command == "restore":
             restore(args.archive, args.data)
         elif args.command == "key":
@@ -235,6 +242,9 @@ def main():
             unknown = [t for t in deny if t not in KNOWN]
             if unknown:
                 raise ValueError("--deny: herramientas desconocidas: " + ", ".join(unknown))
+            if disabled(args.data):  # ValueError si rules.json está roto: el servidor no arranca a medias
+                print("aviso: categorías que se dejan pasar (rules.json): " + ", ".join(sorted(disabled(args.data))),
+                      file=sys.stderr, flush=True)
             sin = [n for n, e in load_keys(args.data).items() if e["role"] != "admin" and not e.get("projects")]
             if sin:
                 print("aviso: claves sin proyectos (no ven nada hasta `key projects NOMBRE a,b`): "

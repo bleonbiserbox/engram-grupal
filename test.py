@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 import server
-from testkit import check_keys, check_limits, check_search, check_templates, request, start
+from testkit import check_keys, check_limits, check_search, check_sensitive, check_templates, request, start
 
 
 def main():
@@ -38,6 +38,7 @@ def main():
     check_keys(root)
     check_search(root)
     check_templates()
+    check_sensitive(root)
     print("OK")
 
 

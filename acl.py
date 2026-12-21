@@ -9,7 +9,7 @@ import time
 from bridge import allowed
 from engram import ApiError
 from keys import days_left, digest, load_keys
-from sensitive import find_secret, strings
+from sensitive import disabled, find_secret, strings
 
 
 SESSION_TOOLS = {"mem_capture_passive", "mem_save_prompt"}
@@ -106,8 +106,12 @@ class AclMixin:
             raise ApiError(404, f"no existe la memoria #{memory['id']}")
 
     def reject_secrets(self, *texts):
+        try:
+            off = disabled(self.data)  # se relee: cambiar rules.json no exige reiniciar
+        except ValueError:
+            off = ()  # archivo roto: se bloquea todo
         for text in texts:
-            found = isinstance(text, str) and find_secret(text)
+            found = isinstance(text, str) and find_secret(text, off)
             if found:
                 error = ApiError(422, f"no se guardó: el texto parece contener {found}. Quítalo y vuelve a intentar")
                 error.category = found
